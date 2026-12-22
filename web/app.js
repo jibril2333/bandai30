@@ -45,6 +45,8 @@ const state = {
   user: '',             // '' = visitor: the catalogue, and nobody's marks
   admin: false,
   noAuth: false,        // login is off; everyone is the same administrator
+  ready: false,         // the session above and the collections below are loaded
+  route: null,          // the route on screen
   returnTo: '',         // where to go back to after signing in
   collections: [],      // [{code,slug,name,family,tagline,color,scraper,...}]
   stats: {},            // { code: {total,none,...} }
@@ -60,6 +62,20 @@ const byCode = code => state.collections.find(c => c.code === code);
 const bySlug = slug => state.collections.find(c => c.slug === slug);
 
 // ---------- API ----------
+// Answers this tab already has, by path. Moving between pages draws from them
+// at once and checks with the server afterwards (see revalidate), so a tap does
+// not wait for the network. Any write empties them.
+const seen = new Map();
+let seenGen = 0;
+function forget() { seen.clear(); seenGen++; }
+async function load(path) {
+  if (seen.has(path)) return seen.get(path);
+  const gen = seenGen;
+  const data = await api.fetch(path);
+  if (gen === seenGen) seen.set(path, data);   // not if a write overtook it
+  return data;
+}
+
 const api = {
   async fetch(path, opts = {}) {
     opts.headers = { ...(opts.headers || {}) };
@@ -72,13 +88,18 @@ const api = {
     // well, and is the login form's to report.)
     if (r.status === 401 && !path.startsWith('/api/auth/')) {
       state.user = '';
+      forget();
       closeModal(); closeView(); renderLogin();
-      throw new Error('请先登录');
+      throw Object.assign(new Error('请先登录'), { signedOut: true });
     }
     if (!r.ok) {
       let msg = `HTTP ${r.status}`;
       try { const j = await r.json(); if (j.error) msg = j.error; } catch {}
       throw new Error(msg);
+    }
+    if (opts.method && opts.method !== 'GET') {
+      forget();
+      if (path.startsWith('/api/auth/')) state.ready = false;   // someone else now, or nobody
     }
     if (r.status === 204) return null;
     return r.json();
@@ -95,12 +116,6 @@ const api = {
   delInvite: (code) => api.fetch(`/api/invites/${encodeURIComponent(code)}`, { method: 'DELETE' }),
   collections: () => api.fetch('/api/collections'),
   stats: () => api.fetch('/api/stats'),
-  categories: (code) => api.fetch('/api/categories' + (code ? `?series=${encodeURIComponent(code)}` : '')),
-  franchises: (code) => api.fetch('/api/franchises' + (code ? `?series=${encodeURIComponent(code)}` : '')),
-  listItems: (q) => {
-    const qs = new URLSearchParams(Object.fromEntries(Object.entries(q || {}).filter(([_, v]) => v && v !== 'all')));
-    return api.fetch('/api/items' + (qs.toString() ? `?${qs}` : ''));
-  },
   // Only what the account records: status, nameZh, notes, photoUrl. Fields left
   // out keep their value; the official ones cannot be changed from here.
   saveItem: (id, patch) => api.fetch(`/api/items/${encodeURIComponent(id)}`, { method: 'PUT', body: patch }),
@@ -137,7 +152,7 @@ function currentRoute() {
   const c = bySlug(h);
   return c ? { name: 'collection', code: c.code } : { name: 'landing' };
 }
-window.addEventListener('hashchange', () => render());
+window.addEventListener('hashchange', () => navigate().catch(failed));
 
 // Go to a route, rendering even when it is the current one.
 function go(hash) {
@@ -145,42 +160,102 @@ function go(hash) {
   else location.hash = hash;
 }
 
-// ---------- bootstrap ----------
-async function bootstrap() {
-  try { await render(); }
-  catch (e) {
-    $('main').innerHTML = `<div class="landing"><div class="empty">读取失败: ${escapeHtml(e.message)}</div></div>`;
-  }
+// ---------- drawing the page ----------
+function failed(e) {
+  if (e.signedOut) return;     // the login form is already up
+  $('main').innerHTML = `<div class="landing"><div class="empty">读取失败: ${escapeHtml(e.message)}</div></div>`;
 }
 
-async function render() {
-  // Who is asking is part of every render: signing out in another tab, or an
-  // expired session, changes what the page should show.
-  const [me, collections, stats] = await Promise.all([api.me(), api.collections(), api.stats()]);
+// Raised by every render and navigation. A draw that waited for data checks it
+// before touching the page, so the last tap wins over a slower earlier one.
+let drawSeq = 0;
+
+const loadSession = () => Promise.all([api.me(), api.collections(), api.stats()]);
+function applySession([me, collections, stats]) {
   state.user = me.username;
   state.admin = me.admin;
   state.noAuth = me.noAuth;
   state.collections = collections;
   state.stats = stats;
+  state.ready = true;
   renderAccountMenu();
   renderNav();
-  const r = currentRoute();
+}
+
+// Everything from the server: on load, after signing in or out, after an edit.
+async function render() {
+  const seq = ++drawSeq;
+  forget();
+  const session = await loadSession();
+  if (seq !== drawSeq) return;
+  applySession(session);
+  await draw(currentRoute(), seq);
+}
+
+// A link was followed.
+async function navigate() {
+  if (!state.ready) return render();
+  const seq = ++drawSeq;
+  const from = state.route, to = currentRoute();
+  const reused = routePaths(to).filter(p => seen.has(p));
+  renderAccountMenu();
+  renderNav();
+  await draw(to, seq);
+  if (from && from.name === 'mine' && to.name === 'mine') return;   // the same list, filtered
+  await revalidate(to, seq, reused);
+}
+
+function routePaths(r) {
+  if (r.name === 'collection')
+    return ['items', 'categories', 'franchises'].map(k => `/api/${k}?series=${encodeURIComponent(r.code)}`);
+  if ((r.name === 'landing' || r.name === 'mine') && state.user) return ['/api/items?marked=1'];
+  return [];
+}
+
+async function draw(r, seq) {
+  const data = await Promise.all(routePaths(r).map(p =>
+    p.startsWith('/api/franchises') ? load(p).catch(() => []) : load(p)));
+  if (seq !== drawSeq) return;
+  state.route = r;
   if (r.name !== 'mine') state.mineFilter = null;
-  if (r.name === 'collection') { await loadCollection(r.code); return; }
+  if (r.name === 'collection') { showCollection(r.code, ...data); return; }
   document.documentElement.style.setProperty('--primary', '#e8467a');
   if (r.name === 'login' || r.name === 'register') {
     if (state.user) go('#/');
     else if (r.name === 'login') renderLogin();
     else renderRegister(r.invite);
   } else if (r.name === 'landing') {
-    await renderLanding();
+    renderLanding(data[0] || []);
   } else if (!state.user) {
     renderLogin();            // in place, so signing in shows what was asked for
   } else if (r.name === 'settings') {
-    await renderSettings();
+    await renderSettings(seq);
   } else {
-    await renderMine(r.filter);
+    renderMine(data[0], r.filter);
   }
+}
+
+// The page was drawn from what this tab already had. Ask the server for the
+// same things and draw again only if the answers differ: a scrape ran, another
+// device marked something, or the session ended.
+async function revalidate(r, seq, paths) {
+  const gen = seenGen;
+  let session, fresh;
+  try { [session, ...fresh] = await Promise.all([loadSession(), ...paths.map(p => api.fetch(p))]); }
+  catch { return; }
+  if (seq !== drawSeq || gen !== seenGen) return;
+  const [me] = session;
+  if (me.username !== state.user || me.admin !== state.admin || me.noAuth !== state.noAuth) return render();
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const sameLists = fresh.every((d, i) => same(d, seen.get(paths[i])));
+  const sameCounts = same(session[1], state.collections) && same(session[2], state.stats);
+  if (sameLists && sameCounts) return;
+  applySession(session);
+  fresh.forEach((d, i) => seen.set(paths[i], d));
+  if (sameLists && r.name !== 'landing') return;
+  // Not under someone's hands: the next page change picks it up.
+  if (!$('view-bg').hidden || !$('modal-bg').hidden || document.activeElement.matches('input, textarea, select')) return;
+  await draw(r, seq);
 }
 
 // group collections into [{family, items:[...]}] preserving sort order
@@ -417,9 +492,8 @@ function heroHTML({ total, owned, onWay, wish, spent }) {
   </div>`;
 }
 
-async function renderLanding() {
+function renderLanding(items) {   // items: everything owned or wanted
   document.title = 'Bandai 收藏';
-  const items = state.user ? await api.listItems({ marked: 1 }) : [];   // everything owned or wanted
   state.items = items;
   state.col = null;
 
@@ -485,10 +559,9 @@ function fmtPrice(s) {
   return n ? '¥' + n.toLocaleString('ja-JP') : '';
 }
 
-async function renderMine(key) {
+function renderMine(items, key) {
   const filter = MINE_FILTERS.find(f => f.key === key);
   document.title = (key ? filter.label + ' · ' : '') + '我的收藏 · Bandai 收藏';
-  const items = await api.listItems({ marked: 1 });
   state.items = items;        // so openView can find them
   state.col = null;
 
@@ -697,7 +770,7 @@ function wireAccount() {
   };
 }
 
-async function renderSettings() {
+async function renderSettings(seq) {
   document.title = '设置 · Bandai 收藏';
   state.col = null;
   const account = state.noAuth ? '' : accountHTML();
@@ -710,9 +783,11 @@ async function renderSettings() {
   try {
     [cfg, backups] = await Promise.all([api.settings(), api.backups().catch(() => [])]);
   } catch (e) {
+    if (seq !== drawSeq || e.signedOut) return;
     $('main').innerHTML = `<div class="landing"><h1>设置</h1><div class="empty">读取失败: ${escapeHtml(e.message)}</div></div>`;
     return;
   }
+  if (seq !== drawSeq) return;
 
   // "上次 → 下次" reads as a range, and an em-dash for "never" reads as a
   // missing value rather than a state. Say the state instead.
@@ -879,14 +954,8 @@ async function renderSettings() {
 }
 
 // ---------- collection page ----------
-async function loadCollection(code) {
+function showCollection(code, items, cats, frs) {
   state.col = byCode(code);
-  if (!state.col) { location.hash = ''; return; }
-  const [items, cats, frs] = await Promise.all([
-    api.listItems({ series: code }),
-    api.categories(code),
-    api.franchises(code).catch(() => []),
-  ]);
   state.items = items;
   state.cats = cats;
   state.franchises = frs;
@@ -1713,4 +1782,4 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
 
-bootstrap();
+render().catch(failed);
