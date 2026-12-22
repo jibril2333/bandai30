@@ -1,16 +1,21 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"image"
 	"image/jpeg"
 	_ "image/png" // uploads are often PNG; decode them too
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	_ "golang.org/x/image/webp" // tamashiiweb serves its photographs as WebP
+
+	"github.com/rei/bandai30/internal/store"
 )
 
 // Grid covers are the catalogue's own photographs, which run to 1500x1500 and
@@ -22,8 +27,9 @@ import (
 // slower CPU makes it unmissable.
 //
 // The originals stay untouched: the detail view wants them. The grid gets a
-// derived copy, generated on first request and cached next to the photos, so
-// there is no migration pass over 18,000 existing files.
+// derived copy, kept next to the photos. Those of the covers are generated
+// ahead (PrepareThumbs); those of the gallery shots, five times as many and
+// seldom looked at, on first request.
 const (
 	thumbMax     = 420 // longest side, enough for a 2x phone grid cell
 	thumbQuality = 82
@@ -50,7 +56,7 @@ func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request) {
 	}
 	dst := filepath.Join(s.PhotosDir, thumbDir, name+".jpg")
 
-	if di, err := os.Stat(dst); err != nil || di.ModTime().Before(si.ModTime()) {
+	if !thumbReady(si, dst) {
 		if err := s.makeThumb(src, dst); err != nil {
 			// A cover we cannot shrink is still a cover. Serving the original
 			// is slower than a thumbnail and better than a broken image. It may
@@ -66,6 +72,48 @@ func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, dst)
 }
 
+// thumbReady reports whether dst was made from the current version of src.
+func thumbReady(src os.FileInfo, dst string) bool {
+	fi, err := os.Stat(dst)
+	return err == nil && !fi.ModTime().Before(src.ModTime())
+}
+
+// PrepareThumbs generates the thumbnails the covers do not have yet, so that
+// nobody waits for them on a page. One at a time: it must not take the machine
+// away from the requests being served meanwhile.
+func (s *Server) PrepareThumbs(ctx context.Context) {
+	items, err := s.Store.ListItems(ctx, store.ItemFilter{})
+	if err != nil {
+		log.Printf("thumbs: %v", err)
+		return
+	}
+	start, made, failed := time.Now(), 0, 0
+	for _, it := range items {
+		if ctx.Err() != nil {
+			return
+		}
+		name := catalogFile(it.PhotoURL)
+		if name == "" {
+			continue
+		}
+		src := filepath.Join(s.PhotosDir, name)
+		dst := filepath.Join(s.PhotosDir, thumbDir, name+".jpg")
+		si, err := os.Stat(src)
+		if err != nil || thumbReady(si, dst) {
+			continue
+		}
+		switch err := s.makeThumb(src, dst); {
+		case err == nil:
+			made++
+		case !errors.Is(err, errSmall):
+			failed++
+		}
+	}
+	if made > 0 {
+		log.Printf("thumbs: %d generated, %d failed in %s", made, failed, time.Since(start).Round(time.Second))
+	}
+}
+
 func (s *Server) makeThumb(src, dst string) error {
 	mu, _ := thumbLocks.LoadOrStore(src, &sync.Mutex{})
 	lock := mu.(*sync.Mutex)
@@ -74,10 +122,8 @@ func (s *Server) makeThumb(src, dst string) error {
 	defer thumbLocks.Delete(src)
 
 	// Another request may have finished it while this one waited.
-	if si, err := os.Stat(src); err == nil {
-		if di, err := os.Stat(dst); err == nil && !di.ModTime().Before(si.ModTime()) {
-			return nil
-		}
+	if si, err := os.Stat(src); err == nil && thumbReady(si, dst) {
+		return nil
 	}
 
 	f, err := os.Open(src)

@@ -127,6 +127,9 @@ func (c *Client) finish(ctx context.Context, scope, trigger string, mode Mode) (
 		c.state.Err = err.Error()
 	}
 	c.mu.Unlock()
+	if c.AfterRun != nil {
+		c.AfterRun()
+	}
 	return fresh, err
 }
 

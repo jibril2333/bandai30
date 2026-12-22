@@ -44,6 +44,10 @@ type Client struct {
 	PhotosDir string
 	Store     *store.Store
 
+	// AfterRun, if set, is called when a refresh has ended, whoever started it
+	// and however it went. It must not block.
+	AfterRun func()
+
 	// mu guards state, the single in-flight refresh shared by the weekly
 	// scheduler and the UI's refresh button. See run.go.
 	mu    sync.Mutex

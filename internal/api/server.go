@@ -234,16 +234,30 @@ func photoVersion(fi os.FileInfo) string {
 // versioned returns a catalogue photo's URL with the version of its file.
 // Uploads and pictures hosted elsewhere are returned as they are.
 func (s *Server) versioned(url string) string {
-	base, _, _ := strings.Cut(url, "?")
-	name := strings.TrimPrefix(base, "/photos/")
-	if name == "" || !store.CatalogPhoto(url) || strings.ContainsAny(name, `/\`) {
+	name := catalogFile(url)
+	if name == "" {
 		return url
 	}
 	fi, err := os.Stat(filepath.Join(s.PhotosDir, name))
 	if err != nil {
-		return base
+		return unversioned(url)
 	}
-	return base + "?v=" + photoVersion(fi)
+	return unversioned(url) + "?v=" + photoVersion(fi)
+}
+
+func unversioned(url string) string {
+	base, _, _ := strings.Cut(url, "?")
+	return base
+}
+
+// catalogFile returns the name of the file behind a catalogue photo's URL, ""
+// if the URL is not one.
+func catalogFile(url string) string {
+	name := strings.TrimPrefix(unversioned(url), "/photos/")
+	if !store.CatalogPhoto(url) || strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	return name
 }
 
 // --- helpers ---

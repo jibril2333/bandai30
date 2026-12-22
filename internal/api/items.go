@@ -170,11 +170,6 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, it)
 }
 
-func unversioned(url string) string {
-	base, _, _ := strings.Cut(url, "?")
-	return base
-}
-
 func (s *Server) coverAllowed(r *http.Request, u string) bool {
 	if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") || store.CatalogPhoto(u) {
 		return true

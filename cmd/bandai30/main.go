@@ -189,6 +189,22 @@ func main() {
 		log.Printf("auto-scrape: incremental=%v full=%v (ntfy: %v)",
 			orOff(cfg.Interval()), orOff(cfg.Full()), cfg.NtfyTopic != "")
 	}
+
+	srv := &api.Server{
+		Store:     st,
+		Scraper:   scraper,
+		PhotosDir: photosDir,
+		WebFS:     webFS,
+		NoAuth:    localUser,
+		BaseCtx:   ctx,
+		Version:   version,
+	}
+	// After every refresh, for the covers it brought in, and at every start,
+	// for those that were there already.
+	prepare := func() { go srv.PrepareThumbs(ctx) }
+	scraper.AfterRun = prepare
+	prepare()
+
 	// One goroutine for both, in sequence: the server starts listening
 	// immediately (a fresh install would otherwise block it for minutes), and
 	// the first-run import can't race the scheduled one — running two scrapes
@@ -203,16 +219,6 @@ func main() {
 	// slow site must not be able to stop them, and they are the one thing
 	// standing between a corrupt file and losing the collection.
 	go scheduledBackup(ctx, st, filepath.Join(*dataDir, "backups"))
-
-	srv := &api.Server{
-		Store:     st,
-		Scraper:   scraper,
-		PhotosDir: photosDir,
-		WebFS:     webFS,
-		NoAuth:    localUser,
-		BaseCtx:   ctx,
-		Version:   version,
-	}
 
 	httpSrv := &http.Server{
 		Addr:              *addr,
