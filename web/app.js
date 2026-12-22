@@ -184,12 +184,12 @@ function renderNav() {
   const seriesHTML = state.collections.map(c => {
     const active = cur.name === 'collection' && cur.code === c.code;
     const total = (state.stats[c.code] && state.stats[c.code].total) || 0;
-    return `<a href="#/${c.slug}" class="${active ? 'active' : ''}" style="--accent:${c.color}">${c.code} <span style="opacity:.6">${total}</span></a>`;
+    return `<a href="#/${c.slug}" class="${active ? 'active' : ''}" style="--accent:${c.color}">${c.code}<span class="nav-n">${total}</span></a>`;
   }).join('');
-  const setActive = cur.name === 'settings' ? ' active' : '';
   $('seriesnav').innerHTML = !state.user ? seriesHTML :
-    `<a href="#/mine" class="nav-mine${mineActive}" style="--accent:#e8467a">★ 我的</a>` + seriesHTML +
-    `<a href="#/settings" class="nav-set${setActive}" style="--accent:#7a7074" title="设置">⚙</a>`;
+    `<a href="#/mine" class="nav-mine${mineActive}" style="--accent:#e8467a">★ 我的</a>` + seriesHTML;
+  $('set-link').hidden = !state.user;
+  $('set-link').classList.toggle('active', cur.name === 'settings');
   // keep the active series visible in the horizontal-scroll nav (mobile)
   const act = $('seriesnav').querySelector('a.active');
   if (act) act.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -428,7 +428,7 @@ async function renderLanding() {
       return `
       <a href="#/${c.slug}" class="series-card" style="--accent:${c.color}">
         <div class="code">${c.code}</div>
-        <div class="tagline">${escapeHtml(c.name)}${c.tagline ? ' · ' + escapeHtml(c.tagline) : ''}</div>
+        <div class="tagline"><span>${escapeHtml(c.name)}</span>${c.tagline ? `<span class="dot"> · </span><span>${escapeHtml(c.tagline)}</span>` : ''}</div>
         <div class="row"><span>共 <b>${tot}</b></span>${state.user ? `<span>已收 <b>${own}</b></span>` : ''}${st.ordered ? `<span>未到货 <b>${st.ordered}</b></span>` : ''}${st.wishlist ? `<span>想要 <b>${st.wishlist}</b></span>` : ''}</div>
         ${state.user ? `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>` : ''}
       </a>`;
