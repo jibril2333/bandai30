@@ -85,14 +85,20 @@ header#topbar {
 #seriesnav a.nav-mine { font-weight: 600; }
 #seriesnav a.nav-mine.active { background: var(--primary); color: #fff; }
 
-/* my-collection summary stats */
-.mine-stats { display: flex; gap: 10px; margin: 14px 0 22px; }
-.mine-stats .stat {
-  flex: 1; background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-  padding: 14px 10px; text-align: center;
+/* --- 我的收藏 --- */
+.mine-spent { font-size: 13px; color: var(--text-dim); margin-left: auto; }
+.mine-spent b { font-size: 16px; color: var(--text); font-variant-numeric: tabular-nums; }
+/* One line at every width, and it stays under the top bar: the list below can
+   be a hundred cards long. */
+.mine-filter {
+  position: sticky; top: var(--bar-h); z-index: 20;
+  display: flex; gap: 6px; padding: 9px 0; margin-bottom: 14px;
+  overflow-x: auto; scrollbar-width: none;
+  background: var(--header-bg); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
 }
-.mine-stats .stat .n { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
-.mine-stats .stat .l { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.mine-filter::-webkit-scrollbar { display: none; }
+.mine-filter .pill { flex: none; white-space: nowrap; text-decoration: none; }
+@media (max-width: 760px) { .mine-filter .pill { padding: 6px 12px; font-size: 13px; } }
 .spacer { flex: 1; }
 .icon-link {
   width: 34px; height: 34px; flex: none; border-radius: 8px;
@@ -283,7 +289,7 @@ a.metric:hover { border-color: var(--primary); }
 .metric .mv { font-size: 23px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
 .metric .mv.ok { color: #10b981; }
 .metric .mv.want { color: var(--primary); }
-.metric .mv.way, .mine-stats .stat .n.way { color: var(--s-ordered-fg); }
+.metric .mv.way { color: var(--s-ordered-fg); }
 .metric .ml { font-size: 12px; color: var(--text-dim); margin-top: 3px; }
 .dash-sec { margin-bottom: 26px; }
 .dash-sec-h { font-size: 13px; font-weight: 600; color: var(--text-dim); margin-bottom: 12px; }
@@ -538,6 +544,9 @@ a.metric:hover { border-color: var(--primary); }
   border-radius: 999px; backdrop-filter: blur(4px); box-shadow: 0 1px 3px rgba(0,0,0,.12);
 }
 .card .status-chip { left: 8px; }
+/* The dark palette's status colours are translucent, made for the page. Over a
+   white product photo they wash out, so here they sit on a solid ground. */
+:root[data-theme="dark"] .photo .status-chip { background: color-mix(in srgb, currentColor 24%, #1b1720); }
 .card .soon-chip { right: 8px; background: rgba(232,70,122,.92); color: #fff; }
 
 .card-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; }

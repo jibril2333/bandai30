@@ -27,6 +27,17 @@ const STATUS_LABELS = {
 // In hand. Ordered is excluded on purpose: 已拥有 counts what you can pick up
 // off the shelf, and folding pre-orders in would inflate it.
 const isOwned = s => s === 'sealed' || s === 'wip' || s === 'done';
+// The filters of 我的收藏, which spans every line: a kit is 已完成 where a
+// finished figure is 已开封, so that one carries both names.
+const MINE_FILTERS = [
+  { key: '', label: '全部', has: () => true },
+  { key: 'wishlist', label: '想要', has: s => s === 'wishlist' },
+  { key: 'ordered', label: '未到货', has: s => s === 'ordered' },
+  { key: 'owned', label: '已拥有', has: isOwned },
+  { key: 'sealed', label: '未拆', has: s => s === 'sealed' },
+  { key: 'wip', label: '在做', has: s => s === 'wip' },
+  { key: 'done', label: '已完成 / 已开封', has: s => s === 'done' },
+];
 const statusSet = type => STATUS_SETS[type] || STATUS_SETS.kit;
 const statusLabel = (key, type) => (STATUS_LABELS[type] || STATUS_LABELS.kit)[key] || key;
 
@@ -117,7 +128,11 @@ function currentRoute() {
   const [path, query] = location.hash.replace(/^#\/?/, '').split('?');
   const h = path.toLowerCase();
   if (!h) return { name: 'landing' };
-  if (h === 'mine' || h === 'settings' || h === 'login') return { name: h };
+  if (h === 'settings' || h === 'login') return { name: h };
+  if (h === 'mine' || h.startsWith('mine/')) {
+    const key = h.slice(5);
+    return { name: 'mine', filter: MINE_FILTERS.some(f => f.key === key) ? key : '' };
+  }
   if (h === 'register') return { name: 'register', invite: new URLSearchParams(query).get('invite') || '' };
   const c = bySlug(h);
   return c ? { name: 'collection', code: c.code } : { name: 'landing' };
@@ -150,6 +165,7 @@ async function render() {
   renderAccountMenu();
   renderNav();
   const r = currentRoute();
+  if (r.name !== 'mine') state.mineFilter = null;
   if (r.name === 'collection') { await loadCollection(r.code); return; }
   document.documentElement.style.setProperty('--primary', '#e8467a');
   if (r.name === 'login' || r.name === 'register') {
@@ -163,7 +179,7 @@ async function render() {
   } else if (r.name === 'settings') {
     await renderSettings();
   } else {
-    await renderMine();
+    await renderMine(r.filter);
   }
 }
 
@@ -388,9 +404,9 @@ function heroHTML({ total, owned, onWay, wish, spent }) {
     ${statRowHTML(
       `<div class="hs-n hs-money">${spent ? fmtPrice(spent) : '¥0'}</div><div class="hs-l">已投入</div>`,
       [
-        { n: owned, cls: 'own', label: '已拥有', href: '#/mine' },
-        onWay ? { n: onWay, cls: 'way', label: '未到货', href: '#/mine' } : null,
-        { n: wish, cls: 'want', label: '想要', href: '#/mine' },
+        { n: owned, cls: 'own', label: '已拥有', href: '#/mine/owned' },
+        onWay ? { n: onWay, cls: 'way', label: '未到货', href: '#/mine/ordered' } : null,
+        { n: wish, cls: 'want', label: '想要', href: '#/mine/wishlist' },
         { n: total, cls: 'all', label: '收录' },
       ])}
     ${progressHTML(
@@ -469,22 +485,21 @@ function fmtPrice(s) {
   return n ? '¥' + n.toLocaleString('ja-JP') : '';
 }
 
-async function renderMine() {
-  document.title = '我的收藏 · Bandai 收藏';
+async function renderMine(key) {
+  const filter = MINE_FILTERS.find(f => f.key === key);
+  document.title = (key ? filter.label + ' · ' : '') + '我的收藏 · Bandai 收藏';
   const items = await api.listItems({ marked: 1 });
   state.items = items;        // so openView can find them
   state.col = null;
 
-  const owned = items.filter(m => isOwned(m.status));
-  const wish = items.filter(m => m.status === 'wishlist');
-  const onWay = items.filter(m => m.status === 'ordered');
-  const spent = owned.reduce((n, m) => n + parsePrice(m.price), 0);
+  const spent = items.filter(m => isOwned(m.status)).reduce((n, m) => n + parsePrice(m.price), 0);
   const today = new Date().toISOString().slice(0, 10);
+  const shown = items.filter(m => filter.has(m.status));
 
   // group by collection, in nav order
   const order = state.collections.map(c => c.code);
   const byColl = {};
-  for (const m of items) (byColl[m.series] = byColl[m.series] || []).push(m);
+  for (const m of shown) (byColl[m.series] = byColl[m.series] || []).push(m);
   const rank = { done: 0, wip: 1, sealed: 2, ordered: 3, wishlist: 4, none: 5 };
   const sections = order.filter(code => byColl[code]).map(code => {
     const col = byCode(code) || { code, type: 'kit', color: '#e8467a' };
@@ -496,17 +511,24 @@ async function renderMine() {
   }).join('');
 
   $('main').innerHTML = `<div class="series-page">
-    <div class="head"><h1 style="color:var(--primary)">★ 我的收藏</h1></div>
-    <div class="mine-stats">
-      <div class="stat"><div class="n">${owned.length}</div><div class="l">已拥有</div></div>
-      ${onWay.length ? `<div class="stat"><div class="n way">${onWay.length}</div><div class="l">未到货</div></div>` : ''}
-      <div class="stat"><div class="n">${wish.length}</div><div class="l">想要</div></div>
-      <div class="stat"><div class="n">¥${spent.toLocaleString()}</div><div class="l">估算投入</div></div>
+    <div class="head">
+      <h1 style="color:var(--primary)">★ 我的收藏</h1>
+      <div class="mine-spent">估算投入 <b>¥${spent.toLocaleString()}</b></div>
     </div>
-    ${items.length ? sections : '<div class="empty">暂无收藏</div>'}
+    <nav class="mine-filter" aria-label="状态">
+      ${MINE_FILTERS.map(f => `<a href="#/mine${f.key && '/' + f.key}" class="pill${f === filter ? ' active' : ''}"${f === filter ? ' aria-current="page"' : ''}>${f.label}<span class="count">${items.filter(m => f.has(m.status)).length}</span></a>`).join('')}
+    </nav>
+    ${shown.length ? sections : '<div class="empty">暂无收藏</div>'}
   </div>`;
   $('main').querySelectorAll('.card').forEach(el => { el.onclick = () => openView(el.dataset.id); });
   mountImages($('main'));   // cardHTML only sets data-src
+  const pills = $('main').querySelector('.mine-filter');
+  const on = pills.querySelector('.active');
+  pills.scrollLeft = on.offsetLeft - (pills.clientWidth - on.offsetWidth) / 2;
+  // Another status is another list: start at its top. The same one again means
+  // an item was just changed, and the page should stay where it was.
+  if (state.mineFilter !== key) window.scrollTo(0, 0);
+  state.mineFilter = key;
 }
 
 // ---------- 设置 ----------
