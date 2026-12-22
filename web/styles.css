@@ -292,10 +292,13 @@ a.metric:hover { border-color: var(--primary); }
 .metric .mv.way { color: var(--s-ordered-fg); }
 .metric .ml { font-size: 12px; color: var(--text-dim); margin-top: 3px; }
 .dash-sec { margin-bottom: 26px; }
+.landing h1 + .dash-sec { margin-top: 20px; }
 .dash-sec-h { font-size: 13px; font-weight: 600; color: var(--text-dim); margin-bottom: 12px; }
 .dash-sec-h span { opacity: .55; font-weight: 400; margin-left: 2px; }
 .upcoming-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .upcoming-row::-webkit-scrollbar { display: none; }
+/* A mouse cannot scroll sideways, and here nothing else leads to the rest. */
+@media (hover: hover) and (pointer: fine) { .upcoming-row.all { flex-wrap: wrap; } }
 .upcoming-card { flex: 0 0 118px; cursor: pointer; }
 .uc-photo { position: relative; width: 118px; height: 118px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .uc-photo img { width: 100%; height: 100%; object-fit: cover; }
@@ -308,6 +311,9 @@ a.metric:hover { border-color: var(--primary); }
 .uc-name { font-size: 11.5px; font-weight: 500; margin-top: 7px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .uc-meta { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--text-dim); margin-top: 3px; }
 .uc-date { color: var(--primary); font-weight: 600; white-space: nowrap; }
+/* METAL BUILD and a price do not fit side by side */
+.upcoming-row.all .uc-meta { flex-direction: column; gap: 1px; }
+.upcoming-row.all .uc-name { min-height: 2.6em; }
 
 .family { margin-bottom: 28px; }
 .family-title {
@@ -745,7 +751,8 @@ a.metric:hover { border-color: var(--primary); }
   /* filters live in a bottom sheet, opened by the floating button */
   .filterbar {
     position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 60;
-    margin: 0; padding: 16px 16px calc(18px + env(safe-area-inset-bottom));
+    /* the floating button stays on top of the sheet: end above it */
+    margin: 0; padding: 16px 16px calc(80px + env(safe-area-inset-bottom));
     background: var(--card); border-top: 1px solid var(--border); border-bottom: none;
     border-radius: 18px 18px 0 0; box-shadow: 0 -10px 36px rgba(20,10,15,.18);
     backdrop-filter: none; gap: 10px;
@@ -758,6 +765,7 @@ a.metric:hover { border-color: var(--primary); }
   .filterbar .search { height: 40px; font-size: 16px; }
   .search-clear { width: 24px; height: 24px; font-size: 12px; right: 9px; }
   .filterbar .pill { padding: 6px 12px; font-size: 13px; }
+  .setdiv { display: none; }   /* the sets wrap here, which leaves the lines between nothing */
 
   #filter-backdrop.show {
     display: block; position: fixed; inset: 0; z-index: 55;
@@ -896,7 +904,7 @@ a.metric:hover { border-color: var(--primary); }
 }
 .fr-select:focus { outline: none; border-color: var(--primary); }
 
-/* Highlighted chips were the only sign the list was filtered, across four
+/* Highlighted chips were the only sign the list was filtered, across five
    axes. This states the count and offers the way out. */
 .filter-summary {
   display: flex; align-items: center; gap: 10px;

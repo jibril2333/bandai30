@@ -11,9 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/rei/bandai30/internal/auth"
 	"github.com/rei/bandai30/internal/scrape"
@@ -325,5 +327,69 @@ func TestNoAuth(t *testing.T) {
 	}
 	if w := s.do("", "POST", "/api/account/passkeys/begin", ""); w.Code != 404 {
 		t.Errorf("passkeys with login off: %d", w.Code)
+	}
+}
+
+// new=1 returns what the list marks as new, and nothing else.
+func TestNewItems(t *testing.T) {
+	s := newSite(t, nil)
+	ctx := context.Background()
+	if _, err := s.st.SeedCollections(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	add := func(id, series string, age time.Duration) {
+		t.Helper()
+		if err := s.st.UpsertCatalog(ctx, &store.Item{ID: id, Series: series, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.st.DB.ExecContext(ctx, `UPDATE items SET created_at=? WHERE id=?`, now.Add(-age).Unix(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const day = 24 * time.Hour
+	add("01_1", "30MS", 40*day)
+	add("ms-old", "30MS", 8*day)
+	add("ms-new", "30MS", 2*day)
+	add("mm-new", "30MM", 6*day)
+	add("mp-first", "30MP", day) // its first import has not finished
+	ids := func(cookie, query string) string {
+		t.Helper()
+		var list []struct {
+			ID    string
+			IsNew bool
+		}
+		w := s.do(cookie, "GET", "/api/items"+query, "")
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || list == nil {
+			t.Fatalf("%s: %v %s", query, err, w.Body)
+		}
+		var got []string
+		for _, it := range list {
+			if it.IsNew {
+				got = append(got, it.ID)
+			} else if strings.Contains(query, "new=1") {
+				t.Errorf("%s returned %s, which is not new", query, it.ID)
+			}
+		}
+		slices.Sort(got)
+		return strings.Join(got, " ")
+	}
+	if got := ids("", "?new=1"); got != "" {
+		t.Errorf("before any import finished: %q", got)
+	}
+	for _, code := range []string{"30MS", "30MM"} {
+		if err := s.st.MarkImported(ctx, code, now.Add(-30*day)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cookie := range []string{"", s.login("rei")} {
+		for query, want := range map[string]string{
+			"": "mm-new ms-new", "?new=1": "mm-new ms-new", "?new=1&series=30MS": "ms-new",
+			"?new=1&series=30MP": "", "?new=1&q=mm": "mm-new", "?new=1&marked=1": "",
+		} {
+			if got := ids(cookie, query); got != want {
+				t.Errorf("%q: %q, want %q", query, got, want)
+			}
+		}
 	}
 }

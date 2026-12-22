@@ -30,6 +30,14 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 		Limit:     limit,
 		Offset:    offset,
 	}
+	since, err := s.Store.NewSince(ctxOf(r), time.Now().Add(-newItemWindow))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if q.Get("new") == "1" {
+		f.Since = since
+	}
 	items, err := s.Store.ListItems(ctxOf(r), f)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -42,11 +50,6 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	// query for the whole page beats a join that would drag the photo rows
 	// along, and the list only needs the number.
 	counts, err := s.Store.UserPhotoCounts(ctxOf(r), me)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	since, err := s.Store.NewSince(ctxOf(r), time.Now().Add(-newItemWindow))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

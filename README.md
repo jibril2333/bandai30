@@ -353,7 +353,7 @@ It's idempotent (skips IDs that already exist).
 | `POST /api/auth/logout` | |
 | `POST /api/auth/register` | `{invite, username, password}` |
 | `POST /api/auth/passkey/begin`, `/finish?id=` | sign in with a passkey |
-| `GET /api/items?series=&q=&...` | filter list |
+| `GET /api/items?series=&q=&...` | filter list; `new=1` keeps the items added in the last 7 days |
 | `GET /api/items/{id}` | with the gallery |
 | `GET /api/collections`, `/api/stats` | |
 | `GET /api/categories?series=`, `/api/franchises?series=` | |

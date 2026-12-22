@@ -50,8 +50,11 @@ type ItemFilter struct {
 	Status    string
 	Marked    bool   // only items the user has marked (status != 'none')
 	Search    string // matches name / nameZh / notes (case-insensitive)
-	Limit     int
-	Offset    int
+	// Since, if not nil, keeps the items added to their collection after the
+	// time given for it, and none of a collection it leaves out. See NewSince.
+	Since  map[string]int64
+	Limit  int
+	Offset int
 }
 
 type Store struct {
@@ -442,6 +445,14 @@ func (s *Store) ListItems(ctx context.Context, f ItemFilter) ([]Item, error) {
 		conds = append(conds, "(LOWER(i.name) LIKE ? OR LOWER(u.name_zh) LIKE ? OR LOWER(u.notes) LIKE ?)")
 		q := "%" + strings.ToLower(f.Search) + "%"
 		args = append(args, q, q, q)
+	}
+	if f.Since != nil {
+		either := []string{"0"}
+		for code, at := range f.Since {
+			either = append(either, "i.series=? AND i.created_at>?")
+			args = append(args, code, at)
+		}
+		conds = append(conds, "("+strings.Join(either, " OR ")+")")
 	}
 	where := ""
 	if len(conds) > 0 {

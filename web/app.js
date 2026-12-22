@@ -53,7 +53,7 @@ const state = {
   items: [],
   col: null,            // active collection object
   cats: [],
-  filter: { search: '', category: 'all', franchise: 'all', status: 'all' },
+  filter: { search: '', category: 'all', franchise: 'all', status: 'all', isNew: false },
   view: localStorage.getItem('view') === 'list' ? 'list' : 'grid',
   editingId: null,
 };
@@ -208,13 +208,14 @@ async function navigate() {
 function routePaths(r) {
   if (r.name === 'collection')
     return ['items', 'categories', 'franchises'].map(k => `/api/${k}?series=${encodeURIComponent(r.code)}`);
-  if ((r.name === 'landing' || r.name === 'mine') && state.user) return ['/api/items?marked=1'];
-  return [];
+  const mine = state.user ? ['/api/items?marked=1'] : [];
+  if (r.name === 'landing') return ['/api/items?new=1', ...mine];
+  return r.name === 'mine' ? mine : [];
 }
 
 async function draw(r, seq) {
   const data = await Promise.all(routePaths(r).map(p =>
-    p.startsWith('/api/franchises') ? load(p).catch(() => []) : load(p)));
+    p.startsWith('/api/franchises') || p === '/api/items?new=1' ? load(p).catch(() => []) : load(p)));
   if (seq !== drawSeq) return;
   state.route = r;
   if (r.name !== 'mine') state.mineFilter = null;
@@ -225,7 +226,7 @@ async function draw(r, seq) {
     else if (r.name === 'login') renderLogin();
     else renderRegister(r.invite);
   } else if (r.name === 'landing') {
-    renderLanding(data[0] || []);
+    renderLanding(data[0], data[1] || []);
   } else if (!state.user) {
     renderLogin();            // in place, so signing in shows what was asked for
   } else if (r.name === 'settings') {
@@ -492,9 +493,11 @@ function heroHTML({ total, owned, onWay, wish, spent }) {
   </div>`;
 }
 
-function renderLanding(items) {   // items: everything owned or wanted
+// fresh: what was added to the catalogue lately. items: everything owned or wanted.
+function renderLanding(fresh, items) {
   document.title = 'Bandai 收藏';
-  state.items = items;
+  const marked = new Set(items.map(m => m.id));
+  state.items = items.concat(fresh.filter(m => !marked.has(m.id)));   // so openView can find them
   state.col = null;
 
   const owned = items.filter(m => isOwned(m.status));
@@ -526,23 +529,28 @@ function renderLanding(items) {   // items: everything owned or wanted
     return `<div class="family"><h2 class="family-title">${escapeHtml(g.family || '其他')}</h2><div class="series-grid">${cards}</div></div>`;
   }).join('');
 
-  const upcomingHTML = upcoming.length ? `
+  const row = (title, count, cards, cls = '') => count ? `
     <div class="dash-sec">
-      <div class="dash-sec-h">即将发售 · 想要与未到货 <span>${upcoming.length}</span></div>
-      <div class="upcoming-row">
-        ${upcoming.slice(0, 12).map(m => `
-          <div class="upcoming-card" data-id="${escapeAttr(m.id)}">
-            <div class="uc-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img src="${escapeAttr(thumbURL(m.photoUrl))}" loading="lazy" decoding="async">` : ''}${m.isNew ? '<span class="new-chip">新商品</span>' : ''}</div>
-            <div class="uc-name">${escapeHtml(m.nameZh || m.name)}</div>
-            <div class="uc-meta"><span class="uc-date">${escapeHtml(m.releaseDate)}</span>${m.price ? `<span>${fmtPrice(m.price)}</span>` : ''}</div>
-          </div>`).join('')}
-      </div>
+      <div class="dash-sec-h">${title} <span>${count}</span></div>
+      <div class="upcoming-row${cls}">${cards.join('')}</div>
     </div>` : '';
+  const card = (m, chip, lead) => `
+    <div class="upcoming-card" data-id="${escapeAttr(m.id)}">
+      <div class="uc-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img src="${escapeAttr(thumbURL(m.photoUrl))}" loading="lazy" decoding="async">` : ''}${chip}</div>
+      <div class="uc-name">${escapeHtml(m.nameZh || m.name)}</div>
+      <div class="uc-meta">${lead}${m.price ? `<span>${fmtPrice(m.price)}</span>` : ''}</div>
+    </div>`;
+  const upcomingHTML = row('即将发售 · 想要与未到货', upcoming.length, upcoming.slice(0, 12).map(m =>
+    card(m, m.isNew ? '<span class="new-chip">新商品</span>' : '', `<span class="uc-date">${escapeHtml(m.releaseDate)}</span>`)));
+  // Latest arrivals first. They come from every collection, so each says which.
+  const newHTML = row('新商品', fresh.length, fresh.slice().sort((a, b) => b.createdAt - a.createdAt).map(m =>
+    card(m, '', `<span class="uc-date" style="color:${(byCode(m.series) || {}).color}">${escapeHtml(m.series)}</span>`)), ' all');
 
   $('main').innerHTML = `<div class="landing dash">
     <h1>${state.user ? '我的收藏库' : '商品目录'}</h1>
     ${state.user ? heroHTML({ total, owned: owned.length, onWay: onWay.length, wish: wish.length, spent }) : ''}
     ${upcomingHTML}
+    ${newHTML}
     ${sections}
   </div>`;
   $('main').querySelectorAll('.upcoming-card').forEach(el => { el.onclick = () => openView(el.dataset.id); });
@@ -961,6 +969,7 @@ function showCollection(code, items, cats, frs) {
   state.franchises = frs;
   if (state.filter.category !== 'all' && !cats.includes(state.filter.category)) state.filter.category = 'all';
   if (!state.user) state.filter.status = 'all';
+  if (!items.some(m => m.isNew)) state.filter.isNew = false;
   renderCollectionPage();
 }
 
@@ -1007,6 +1016,7 @@ function renderCollectionPage() {
           <input id="search" class="search" type="search" placeholder="🔍 搜索…" value="${escapeAttr(state.filter.search)}">
           <button id="search-clear" class="search-clear${state.filter.search ? ' show' : ''}" type="button" aria-label="清空">✕</button>
         </div>
+        <div class="chipset"><span class="pill${state.filter.isNew ? ' active' : ''}" id="new-only">新商品<span class="count">${state.items.filter(m => m.isNew).length}</span></span></div><span class="setdiv"></span>
         ${state.cats.length ? `<div class="chipset" id="cat-chips"><span class="setlbl">分类</span>
           ${catChips.map(c => `<span class="pill ${state.filter.category === c.k ? 'active' : ''}" data-cat="${escapeAttr(c.k)}">${escapeHtml(c.l)}<span class="count">${c.n}</span></span>`).join('')}
         </div><span class="setdiv"></span>` : ''}
@@ -1169,6 +1179,7 @@ function activeFilterCount() {
   return (state.filter.category !== 'all' ? 1 : 0)
        + (state.filter.franchise !== 'all' ? 1 : 0)
        + (state.filter.status !== 'all' ? 1 : 0)
+       + (state.filter.isNew ? 1 : 0)
        + (state.filter.search.trim() ? 1 : 0);
 }
 
@@ -1225,11 +1236,16 @@ function wireToolbar() {
       applyFilter();
     };
   });
+  $('new-only').onclick = () => {
+    state.filter.isNew = !state.filter.isNew;
+    refreshChipActive();
+    applyFilter();
+  };
   const frSel = $('fr-select');
   if (frSel) frSel.onchange = () => { state.filter.franchise = frSel.value; applyFilter(); updateFabBadge(); };
 
   $('filter-clear').onclick = () => {
-    state.filter = { search: '', category: 'all', franchise: 'all', status: 'all' };
+    state.filter = { search: '', category: 'all', franchise: 'all', status: 'all', isNew: false };
     $('search').value = '';
     if (frSel) frSel.value = 'all';
     syncSearchUI();
@@ -1320,6 +1336,7 @@ function applyFilter() {
       (cat === 'all' || el.dataset.cat === cat) &&
       (st === 'all' || el.dataset.status === st) &&
       (fr === 'all' || el.dataset.fr === fr) &&
+      (!state.filter.isNew || el.dataset.new === '1') &&
       (!q || (el.dataset.search || '').includes(q));
     el.style.display = show ? '' : 'none';
     if (show) visible++;
@@ -1328,7 +1345,7 @@ function applyFilter() {
   if (empty) empty.hidden = visible > 0;
 
   // Say what the filters are doing. Highlighted chips are the only signal
-  // otherwise, and with four axes that is easy to lose track of.
+  // otherwise, and with five axes that is easy to lose track of.
   const sum = $('filter-summary');
   if (sum) {
     const total = grid.querySelectorAll('.item').length;
@@ -1372,6 +1389,7 @@ function refreshChipActive() {
     el.classList.toggle('active', el.dataset.cat === state.filter.category));
   document.querySelectorAll('#status-chips .pill').forEach(el =>
     el.classList.toggle('active', el.dataset.status === state.filter.status));
+  $('new-only').classList.toggle('active', state.filter.isNew);
   updateFabBadge();
 }
 
@@ -1395,7 +1413,7 @@ function cardHTML(m, type, today) {
   const upcoming = rd && rd > today;
   const search = `${m.name} ${m.nameZh} ${m.notes}`.toLowerCase();
   return `
-    <div class="item card${m.status !== 'none' ? ' is-marked s-' + m.status : ''}" data-id="${escapeAttr(m.id)}" data-cat="${escapeAttr(m.category || '')}" data-status="${escapeAttr(m.status)}" data-fr="${escapeAttr(m.franchise || '')}" data-search="${escapeAttr(search)}">
+    <div class="item card${m.status !== 'none' ? ' is-marked s-' + m.status : ''}" data-id="${escapeAttr(m.id)}" data-cat="${escapeAttr(m.category || '')}" data-status="${escapeAttr(m.status)}" data-fr="${escapeAttr(m.franchise || '')}"${m.isNew ? ' data-new="1"' : ''} data-search="${escapeAttr(search)}">
       <div class="photo${m.photoUrl ? '' : ' noimg'}">
         ${m.photoUrl ? `<img data-src="${escapeAttr(thumbURL(m.photoUrl))}" decoding="async" alt="">` : ''}
         ${m.status !== 'none' ? `<span class="status-chip s-${m.status}">${statusLabel(m.status, type)}</span>` : ''}
@@ -1420,7 +1438,7 @@ function rowHTML(m, type, today) {
   const upcoming = rd && rd > today;
   const search = `${m.name} ${m.nameZh} ${m.notes}`.toLowerCase();
   return `
-    <div class="item row-item${m.status !== 'none' ? ' is-marked s-' + m.status : ''}" data-id="${escapeAttr(m.id)}" data-cat="${escapeAttr(m.category || '')}" data-status="${escapeAttr(m.status)}" data-fr="${escapeAttr(m.franchise || '')}" data-search="${escapeAttr(search)}">
+    <div class="item row-item${m.status !== 'none' ? ' is-marked s-' + m.status : ''}" data-id="${escapeAttr(m.id)}" data-cat="${escapeAttr(m.category || '')}" data-status="${escapeAttr(m.status)}" data-fr="${escapeAttr(m.franchise || '')}"${m.isNew ? ' data-new="1"' : ''} data-search="${escapeAttr(search)}">
       <div class="ri-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img data-src="${escapeAttr(thumbURL(m.photoUrl))}" decoding="async" alt="">` : ''}</div>
       <div class="ri-main">
         <div class="ri-name">${escapeHtml(m.name || m.nameZh || '(未命名)')}</div>
