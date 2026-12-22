@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // Collection is one product line (e.g. 30MS, METAL BUILD). Its Code matches
@@ -70,4 +71,38 @@ func (s *Store) scanCollection(row *sql.Row) (*Collection, error) {
 		return nil, err
 	}
 	return &c, nil
+}
+
+// MarkImported records that a collection's first import has finished. Only the
+// first call has an effect; seeding resets it when the listings change.
+func (s *Store) MarkImported(ctx context.Context, code string, at time.Time) error {
+	_, err := s.DB.ExecContext(ctx,
+		`UPDATE collections SET imported_at=? WHERE code=? AND imported_at=0`, at.Unix(), code)
+	return err
+}
+
+// NewSince returns, per collection, the time after which an item counts as
+// newly added: the later of cutoff and the end of that collection's first
+// import. Without the second bound, adding a product line marks its entire
+// back catalogue as new for as long as the window lasts.
+//
+// A collection whose first import has not finished is absent, so none of its
+// items qualify.
+func (s *Store) NewSince(ctx context.Context, cutoff time.Time) (map[string]int64, error) {
+	rows, err := s.DB.QueryContext(ctx,
+		`SELECT code, MAX(imported_at, ?) FROM collections WHERE imported_at > 0`, cutoff.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var code string
+		var since int64
+		if err := rows.Scan(&code, &since); err != nil {
+			return nil, err
+		}
+		out[code] = since
+	}
+	return out, rows.Err()
 }

@@ -60,9 +60,14 @@ func (s *Store) SeedCollections(ctx context.Context) (added int, err error) {
 		// collection that already exists would otherwise change nothing
 		// anywhere it is already deployed. Presentation (name, colour,
 		// tagline, order) is left as stored.
+		//
+		// A changed scraper_arg means listings this collection has never read,
+		// so their contents are another first import: imported_at goes back to 0.
 		if _, e := s.DB.ExecContext(ctx,
-			`UPDATE collections SET type=?, scraper=?, scraper_arg=? WHERE code=?`,
-			dc.Type, dc.Scraper, dc.ScraperArg, dc.Code); e != nil {
+			`UPDATE collections SET
+				imported_at = CASE WHEN scraper_arg != ? THEN 0 ELSE imported_at END,
+				type=?, scraper=?, scraper_arg=? WHERE code=?`,
+			dc.ScraperArg, dc.Type, dc.Scraper, dc.ScraperArg, dc.Code); e != nil {
 			return added, e
 		}
 	}

@@ -94,6 +94,18 @@ with the error sitting in a container log. Publishing uses ntfy's JSON API
 rather than its header form: titles here contain Japanese and Chinese, and HTTP
 headers are latin-1 only.
 
+### New items
+
+Items added within the last 7 days carry a **新商品** badge in the grid, the
+list and the detail view. The age is that of the catalogue row, not the release
+date: a 2021 kit that Premium Bandai lists again this week counts as new.
+
+The first import of a product line is excluded. `collections.imported_at`
+records when that import finished, and only later arrivals qualify; otherwise
+adding a line would mark its entire back catalogue for a week. Changing a
+collection's brand slugs resets it, since the added listings are another first
+import.
+
 ### Full vs incremental
 
 A refresh comes in two sizes, because their costs differ by two orders of

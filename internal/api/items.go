@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"time"
 
 	"github.com/rei/bandai30/internal/auth"
 	"github.com/rei/bandai30/internal/store"
@@ -14,6 +15,9 @@ import (
 var catalogIDRE = regexp.MustCompile(`^(01_\d+|tw-\d+)$`)
 
 func isCatalogItem(id string) bool { return catalogIDRE.MatchString(id) }
+
+// newItemWindow is how long an item counts as newly added.
+const newItemWindow = 7 * 24 * time.Hour
 
 func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -45,13 +49,20 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	since, err := s.Store.NewSince(ctxOf(r), time.Now().Add(-newItemWindow))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	type listItem struct {
 		store.Item
-		MyPhotos int `json:"myPhotos,omitempty"`
+		MyPhotos int  `json:"myPhotos,omitempty"`
+		IsNew    bool `json:"isNew,omitempty"`
 	}
 	out := make([]listItem, len(items))
 	for i, it := range items {
-		out[i] = listItem{Item: it, MyPhotos: counts[it.ID]}
+		from, ok := since[it.Series]
+		out[i] = listItem{Item: it, MyPhotos: counts[it.ID], IsNew: ok && it.CreatedAt > from}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

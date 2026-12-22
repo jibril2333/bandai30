@@ -76,7 +76,9 @@ const api = {
     return api.fetch('/api/items' + (qs.toString() ? `?${qs}` : ''));
   },
   // PUT only: the catalog comes from scraping, so there is no create path.
-  saveItem: (it) => api.fetch(`/api/items/${encodeURIComponent(it.id)}`, { method: 'PUT', body: it }),
+  // isNew and myPhotos are computed for the list and are not item fields; the
+  // server rejects a body containing fields it does not know.
+  saveItem: ({ isNew, myPhotos, ...it }) => api.fetch(`/api/items/${encodeURIComponent(it.id)}`, { method: 'PUT', body: it }),
   deleteItem: (id) => api.fetch(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   upload: (file) => { const fd = new FormData(); fd.append('file', file); return api.fetch('/api/upload', { method: 'POST', body: fd }); },
   // slug omitted = refresh every collection
@@ -304,7 +306,7 @@ async function renderLanding() {
       <div class="upcoming-row">
         ${upcoming.slice(0, 12).map(m => `
           <div class="upcoming-card" data-id="${escapeAttr(m.id)}">
-            <div class="uc-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img src="${escapeAttr(thumbURL(m.photoUrl))}" loading="lazy" decoding="async">` : ''}</div>
+            <div class="uc-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img src="${escapeAttr(thumbURL(m.photoUrl))}" loading="lazy" decoding="async">` : ''}${m.isNew ? '<span class="new-chip">新商品</span>' : ''}</div>
             <div class="uc-name">${escapeHtml(m.nameZh || m.name)}</div>
             <div class="uc-meta"><span class="uc-date">${escapeHtml(m.releaseDate)}</span>${m.price ? `<span>${fmtPrice(m.price)}</span>` : ''}</div>
           </div>`).join('')}
@@ -1038,6 +1040,7 @@ function cardHTML(m, type, today) {
         ${m.photoUrl ? `<img data-src="${escapeAttr(thumbURL(m.photoUrl))}" decoding="async" alt="">` : ''}
         ${m.status !== 'none' ? `<span class="status-chip s-${m.status}">${statusLabel(m.status, type)}</span>` : ''}
         ${upcoming ? '<span class="soon-chip">未发售</span>' : ''}
+        ${m.isNew ? '<span class="new-chip">新商品</span>' : ''}
         ${m.myPhotos ? `<span class="mine-chip" title="我拍的照片 ${m.myPhotos} 张">📷 ${m.myPhotos}</span>` : ''}
       </div>
       <div class="card-body">
@@ -1061,7 +1064,7 @@ function rowHTML(m, type, today) {
       <div class="ri-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img data-src="${escapeAttr(thumbURL(m.photoUrl))}" decoding="async" alt="">` : ''}</div>
       <div class="ri-main">
         <div class="ri-name">${escapeHtml(m.name || m.nameZh || '(未命名)')}</div>
-        <div class="ri-sub">${m.category ? escapeHtml(m.category) : ''}${rd ? `<span class="${upcoming ? 'upcoming' : ''}">${escapeHtml(rd)}${upcoming ? ' 未发售' : ''}</span>` : ''}</div>
+        <div class="ri-sub">${m.category ? escapeHtml(m.category) : ''}${rd ? `<span class="${upcoming ? 'upcoming' : ''}">${escapeHtml(rd)}${upcoming ? ' 未发售' : ''}</span>` : ''}${m.isNew ? '<span class="badge new">新商品</span>' : ''}</div>
       </div>
       ${m.status !== 'none' ? `<span class="badge s-${m.status}">${statusLabel(m.status, type)}</span>` : '<span class="badge s-none">未拥有</span>'}
       <div class="ri-price">${fmtPrice(m.price) || ''}</div>
@@ -1091,7 +1094,8 @@ function openView(id) {
   loadGallery(id, m.photoUrl);
   $('v-badges').innerHTML =
     `<span class="badge series" style="background:${col.color}22;color:${col.color}">${escapeHtml(col.code || m.series)}</span>` +
-    (m.category ? `<span class="badge cat">${escapeHtml(m.category)}</span>` : '');
+    (m.category ? `<span class="badge cat">${escapeHtml(m.category)}</span>` : '') +
+    (m.isNew ? '<span class="badge new">新商品</span>' : '');
   $('v-name').textContent = m.name || m.nameZh || '(未命名)';
   const zh = $('v-namezh');
   if (m.nameZh && m.name) { zh.textContent = m.nameZh; zh.hidden = false; } else zh.hidden = true;

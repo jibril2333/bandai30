@@ -67,6 +67,11 @@ type Report struct {
 	NewItems   []string `json:"newItems,omitempty"` // titles of items not previously in the DB
 	Changes    []string `json:"changes,omitempty"`  // existing items whose price/date/name moved
 	Failures   []string `json:"failures,omitempty"`
+
+	// Incomplete is set when part of a listing could not be read, as opposed to
+	// a photo or a single row failing. The missing items arrive on a later run,
+	// so a first import in this state is not finished.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // scrapeBandaiHobby fetches every page of a bandai-hobby.net brand listing,
@@ -94,12 +99,14 @@ func (c *Client) scrapeBandaiHobby(ctx context.Context, brands, series string) (
 		maxPage, err := c.discoverPages(ctx, brand)
 		if err != nil {
 			rep.Failures = append(rep.Failures, fmt.Sprintf("discover pages for %s: %v", brand, err))
+			rep.Incomplete = true
 			continue
 		}
 		opened++
 		for p := 1; p <= maxPage; p++ {
 			if err := c.scrapePage(ctx, brand, series, p, rep, shared); err != nil {
 				rep.Failures = append(rep.Failures, fmt.Sprintf("%s page %d: %v", brand, p, err))
+				rep.Incomplete = true
 			}
 		}
 	}

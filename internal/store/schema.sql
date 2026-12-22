@@ -34,7 +34,11 @@ CREATE TABLE IF NOT EXISTS collections (
     scraper     TEXT NOT NULL DEFAULT '',  -- "bandai-hobby" | "tamashii" | "" (manual)
     scraper_arg TEXT NOT NULL DEFAULT '',  -- brand slug for the scraper
     type        TEXT NOT NULL DEFAULT 'kit', -- "kit" (assemble) | "finished" (pre-built toy)
-    sort_order  INTEGER NOT NULL DEFAULT 0
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    -- When the first complete import of these listings finished; 0 until then.
+    -- Items that arrived in that import are the back catalogue, not new
+    -- products, whatever their created_at says. See NewSince.
+    imported_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_collections_slug ON collections(slug);
 

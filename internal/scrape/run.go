@@ -202,6 +202,11 @@ func (c *Client) run(ctx context.Context, scope, trigger string, mode Mode) ([]s
 			c.mu.Unlock()
 			continue
 		}
+		if !rep.Incomplete {
+			if err := c.Store.MarkImported(ctx, col.Code, time.Now()); err != nil {
+				log.Printf("%s %s: mark imported: %v", trigger, col.Code, err)
+			}
+		}
 		var got []string
 		for _, name := range rep.NewItems {
 			got = append(got, col.Code+" · "+name)

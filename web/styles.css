@@ -241,7 +241,7 @@ a.metric:hover { border-color: var(--primary); }
 .upcoming-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .upcoming-row::-webkit-scrollbar { display: none; }
 .upcoming-card { flex: 0 0 118px; cursor: pointer; }
-.uc-photo { width: 118px; height: 118px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.uc-photo { position: relative; width: 118px; height: 118px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .uc-photo img { width: 100%; height: 100%; object-fit: cover; }
 .uc-photo.noimg::after { content: "🖼"; font-size: 26px; opacity: .25; }
 .uc-photo img { transition: transform .45s var(--ease); }
@@ -385,8 +385,10 @@ a.metric:hover { border-color: var(--primary); }
 .ri-photo.noimg::after { content: "🖼"; font-size: 15px; opacity: .25; }
 .ri-main { flex: 1; min-width: 0; }
 .ri-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ri-sub { font-size: 11px; color: var(--text-dim); display: flex; gap: 8px; margin-top: 1px; }
+.ri-sub { font-size: 11px; color: var(--text-dim); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 1px; }
+.ri-sub > span { white-space: nowrap; }
 .ri-sub .upcoming { color: var(--primary); }
+.ri-sub .badge { font-size: 10px; padding: 0 6px; }
 .row-item .badge { flex: 0 0 auto; }
 .ri-price { flex: 0 0 auto; width: 62px; text-align: right; font-size: 12px; font-weight: 600; color: var(--text); }
 .filterbar {
@@ -561,6 +563,17 @@ a.metric:hover { border-color: var(--primary); }
   font-size: 9px; color: var(--primary); text-shadow: 0 0 3px var(--card);
 }
 .vthumb { position: relative; }
+
+/* Bottom right, the one corner nothing else uses: status is top left, 未发售
+   top right and the photo count bottom left, and a new item can carry all of
+   them on a 167px card. */
+.new-chip {
+  position: absolute; right: 6px; bottom: 6px;
+  padding: 1px 7px; border-radius: 10px;
+  font-size: 10px; font-weight: 600; line-height: 1.6;
+  background: #0f766e; color: #fff;
+}
+.badge.new { background: #0f766e; color: #fff; }
 
 .mine-chip {
   position: absolute; left: 6px; bottom: 6px;

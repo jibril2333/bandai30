@@ -90,6 +90,19 @@ func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.DB.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_items_franchise ON items(franchise)`); err != nil {
 		return err
 	}
+	// collections.imported_at separates the back catalogue from later arrivals.
+	// A collection that already holds items has had its first import, so it is
+	// marked done with a timestamp older than any item; one still at 0 would
+	// treat its next refresh as a first import and hide real arrivals.
+	if !s.columnExists(ctx, "collections", "imported_at") {
+		if _, err := s.DB.ExecContext(ctx, `ALTER TABLE collections ADD COLUMN imported_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+		if _, err := s.DB.ExecContext(ctx,
+			`UPDATE collections SET imported_at=1 WHERE code IN (SELECT DISTINCT series FROM items)`); err != nil {
+			return err
+		}
+	}
 	// collections.type was added after the initial release.
 	if !s.columnExists(ctx, "collections", "type") {
 		if _, err := s.DB.ExecContext(ctx, `ALTER TABLE collections ADD COLUMN type TEXT NOT NULL DEFAULT 'kit'`); err != nil {
