@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	_ "golang.org/x/image/webp" // tamashiiweb serves its photographs as WebP
 )
 
 // Grid covers are the catalogue's own photographs, which run to 1500x1500 and
@@ -107,10 +109,12 @@ func (s *Server) makeThumb(src, dst string) error {
 	return os.Rename(tmp.Name(), dst)
 }
 
-// downscale box-filters img so its longest side is at most max. A box filter
-// is written out here rather than pulling in golang.org/x/image: averaging
-// every source pixel that falls in a destination cell is the right filter for
+// downscale box-filters img so its longest side is at most max: averaging every
+// source pixel that falls in a destination cell is the right filter for
 // shrinking, and it is the only resampling this app does.
+//
+// The result is composited onto white. JPEG has no alpha channel, so a
+// transparent PNG or WebP would otherwise come out with a black background.
 //
 // Returns nil when the image is already small enough, so the caller can keep
 // serving the original rather than re-encoding it for nothing.
@@ -150,11 +154,14 @@ func downscale(img image.Image, max int) image.Image {
 					sr, sg, sb, sa, n = sr+uint64(r), sg+uint64(g), sb+uint64(bl), sa+uint64(a), n+1
 				}
 			}
+			// RGBA() is alpha-premultiplied, so adding the uncovered share of
+			// white completes the "over" operation.
+			white := 0xFFFF - sa/n
 			i := out.PixOffset(x, y)
-			out.Pix[i+0] = uint8(sr / n >> 8)
-			out.Pix[i+1] = uint8(sg / n >> 8)
-			out.Pix[i+2] = uint8(sb / n >> 8)
-			out.Pix[i+3] = uint8(sa / n >> 8)
+			out.Pix[i+0] = uint8((sr/n + white) >> 8)
+			out.Pix[i+1] = uint8((sg/n + white) >> 8)
+			out.Pix[i+2] = uint8((sb/n + white) >> 8)
+			out.Pix[i+3] = 0xFF
 		}
 	}
 	return out
