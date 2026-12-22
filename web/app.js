@@ -1440,14 +1440,7 @@ function openView(id) {
   const type = col.type || 'kit';
   const today = new Date().toISOString().slice(0, 10);
 
-  const vp = $('v-photo');
-  if (m.photoUrl) {
-    vp.className = 'view-photo';
-    vp.innerHTML = `<img src="${escapeAttr(m.photoUrl)}" onerror="this.parentElement.className='view-photo noimg';this.parentElement.innerHTML='<span>暂无官方图片</span>'">`;
-  } else {
-    vp.className = 'view-photo noimg';
-    vp.innerHTML = '<span>暂无官方图片</span>';
-  }
+  showPhoto(m.photoUrl);
   // The list payload only carries the cover. Show it at once, then fetch the
   // rest so opening a card never waits on a request.
   $('v-thumbs').hidden = true;
@@ -1533,7 +1526,7 @@ async function loadGallery(id, cover) {
   strip.querySelectorAll('.vthumb').forEach(b => {
     b.onclick = () => showShot(+b.dataset.i);
   });
-  if (galleryShots.length) showShot(0);
+  if (galleryShots[0] !== cover) showShot(0);
 }
 
 // ---------- 我的照片 ----------
@@ -1594,11 +1587,29 @@ function currentCover(id) {
   return m ? m.photoUrl : '';
 }
 
+// The small copy first, since the page behind has usually loaded it already,
+// and the full picture over it when that arrives.
+function showPhoto(url) {
+  const vp = $('v-photo');
+  const none = () => {
+    vp.className = 'view-photo noimg';
+    vp.innerHTML = '<span>暂无官方图片</span>';
+  };
+  if (!url) { none(); return; }
+  const small = new Image(), full = new Image();
+  const failed = e => { e.target.remove(); if (!vp.childElementCount) none(); };
+  small.onerror = full.onerror = failed;
+  full.onload = () => small.remove();   // it would show through a transparent picture
+  small.alt = full.alt = '';
+  vp.className = 'view-photo';
+  vp.replaceChildren(small, full);
+  small.src = thumbURL(url);
+  full.src = url;
+}
+
 function showShot(i) {
   if (i < 0 || i >= galleryShots.length) return;
-  const vp = $('v-photo');
-  vp.className = 'view-photo';
-  vp.innerHTML = `<img src="${escapeAttr(galleryShots[i])}" alt="">`;
+  showPhoto(galleryShots[i]);
   $('v-thumbs').querySelectorAll('.vthumb').forEach(b =>
     b.classList.toggle('active', +b.dataset.i === i));
 }
