@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/rei/bandai30/internal/auth"
+	"github.com/rei/bandai30/internal/store"
 )
 
 const maxUploadSize = 15 << 20 // 15 MB
@@ -47,7 +50,7 @@ func (s *Server) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := newPhotoID()
-	name := fmt.Sprintf("upload-%s-%s%s", time.Now().Format("20060102"), id, ext)
+	name := fmt.Sprintf(store.UploadPrefix+"%s-%s%s", time.Now().Format("20060102"), id, ext)
 	path := filepath.Join(s.PhotosDir, name)
 	out, err := os.Create(path)
 	if err != nil {
@@ -56,6 +59,11 @@ func (s *Server) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	defer out.Close()
 	if _, err := io.Copy(out, file); err != nil {
+		_ = os.Remove(path)
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.Store.AddUpload(ctxOf(r), name, auth.CurrentUser(r)); err != nil {
 		_ = os.Remove(path)
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

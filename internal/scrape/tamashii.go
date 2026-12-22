@@ -97,7 +97,6 @@ func (c *Client) scrapeTamashii(ctx context.Context, brandCode, series string) (
 			Name:        r.title,
 			ReleaseDate: r.date,
 			Price:       r.price,
-			Status:      "none",
 		}
 		existing, _ := c.Store.GetItem(ctx, r.id)
 		if existing != nil {

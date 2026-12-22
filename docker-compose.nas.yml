@@ -42,9 +42,10 @@ services:
     environment:
       BANDAI30_ADDR: "0.0.0.0:3010"
       BANDAI30_DATA: "/data"
-      # Auth is enforced at the network layer (Cloudflare Access in front of
-      # the tunnel), not by the app.
-      BANDAI30_NO_AUTH: "1"
+      # The administrator created on first start. Without a password here a
+      # random one is printed once in `docker logs bandai30`.
+      BANDAI30_ADMIN_USER: "${BANDAI30_ADMIN_USER:-admin}"
+      BANDAI30_ADMIN_PASS: "${BANDAI30_ADMIN_PASS:-}"
       # Defaults only, for a fresh database. The real cadences are stored in
       # the DB by the settings page and survive this container being recreated
       # — which watchtower does on every new build.

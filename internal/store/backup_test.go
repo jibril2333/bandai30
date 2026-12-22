@@ -11,7 +11,7 @@ import (
 func TestBackupRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	st := testStore(t)
-	if err := st.UpsertItem(ctx, &Item{
+	if err := st.ImportItem(ctx, "rei", &Item{
 		ID: "01_1", Series: "30MS", Name: "n", Status: "sealed", NameZh: "中文名", Notes: "备注",
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -29,7 +29,7 @@ func TestBackupRoundTrip(t *testing.T) {
 		t.Fatalf("reopen snapshot: %v", err)
 	}
 	defer restored.Close()
-	got, err := restored.GetItem(ctx, "01_1")
+	got, err := restored.GetItemFor(ctx, "rei", "01_1")
 	if err != nil || got == nil {
 		t.Fatalf("read from snapshot: %v", err)
 	}

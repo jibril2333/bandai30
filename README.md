@@ -162,13 +162,58 @@ listings omit them — fill them in by hand if you want them:
 - **Discontinued items** whose detail page still exists, e.g.
   `./bandai30 -data ./data -fetch-item "30MM:01_5078"`.
 
-Your own collection state (owned / wanted / building / finished, notes, Chinese
-names, uploaded photos) is yours alone and is never scraped — it lives only in
-your `data/` dir.
+Collection state (owned / wanted / building / finished, notes, Chinese names,
+uploaded photos) is never scraped — it lives only in the `data/` dir, separately
+for each account.
+
+## Accounts
+
+| | Visitor | Account | Administrator |
+|---|---|---|---|
+| Browse, search and filter the catalogue | ✓ | ✓ | ✓ |
+| Status, notes, Chinese names, photos | – | own only | own only |
+| Refresh, notifications, backups, invites, deleting items | – | – | ✓ |
+
+**First sign-in.** With no accounts in the database, startup creates an
+administrator. Its password is `BANDAI30_ADMIN_PASS` if set; otherwise a random
+one is generated and printed **once** in the log:
+
+```sh
+docker logs bandai30 | grep -A4 已创建管理员账号
+```
+
+Change it on the settings page, where a passkey can be added as well. There is
+no default password: the image is public, and a known default on a public
+address is the first thing anyone tries.
+
+**Adding people.** Registration needs an invite. An administrator generates a
+link on the settings page; it creates one ordinary account and then stops
+working.
+
+**Forgotten password.** Prints a new random one and signs the account out
+everywhere:
+
+```sh
+docker exec bandai30 bandai30 -reset-password <username>
+```
+
+**Passkeys** are offered only over HTTPS or on `localhost`, and never on a bare
+IP address — a browser rule. They are bound to the hostname they were added on.
+Behind a proxy, the original `Host` and `X-Forwarded-Proto` have to be passed
+through (Cloudflare Tunnel does both).
+
+Sign-in attempts are limited to 5 failures per 15 minutes, counted per username
+and per address. Uploaded photos are served only to the account that uploaded
+them; an administrator cannot open them in the app, though a backup of the
+database does contain every account's records.
+
+**Upgrading from a version without accounts.** Marks used to be stored in the
+item table itself. The first start moves them to a per-account table, after
+taking a snapshot into `data/backups/`, and assigns them to the administrator.
 
 ## Your own photos
 
-Every item has a **我的照片** section holding pictures you took — the built
+Every item has a **我的照片** section (signed in) holding pictures you took — the built
 model, the box on the shelf, a paint job. They lead the detail-page gallery,
 ahead of Bandai's press shots, and the grid marks the items you've
 photographed.
@@ -178,8 +223,8 @@ replaces an item's gallery wholesale (`SetItemPhotos` deletes then re-inserts).
 Anything of yours kept there would disappear at the next scrape, and unlike a
 press shot it cannot be re-downloaded.
 
-Only paths this server stored are accepted — the upload endpoint's own
-`/photos/...`. A remote URL would leave the picture on someone else's host,
+Only files the same account uploaded are accepted — the upload endpoint's own
+`/photos/upload-...`. A remote URL would leave the picture on someone else's host,
 free to vanish or change, which is the opposite of what "my photo" means.
 Deleting a photo drops the row but leaves the file: your cover may still point
 at it, and an orphaned image costs a few hundred KB where a broken cover is a
@@ -210,8 +255,8 @@ re-fetched from Bandai.
 
 ```sh
 go build -o bandai30 ./cmd/bandai30
-BANDAI30_ADMIN_USER=rei BANDAI30_ADMIN_PASS=changeme ./bandai30 -addr 127.0.0.1:3010 -data ./data
-# http://127.0.0.1:3010
+./bandai30 -addr 127.0.0.1:3010 -data ./data
+# http://localhost:3010 — the administrator's password is in the output
 ```
 
 ## Run with Docker
@@ -229,8 +274,9 @@ Config via environment (see `.env.example`):
 
 | Variable | Meaning |
 |---|---|
-| `BANDAI30_NO_AUTH` | `1` disables app login — only safe behind a trusted network layer |
-| `BANDAI30_ADMIN_USER` / `_PASS` | first-run admin, created when the users table is empty |
+| `BANDAI30_ADMIN_USER` | name of the administrator created on first start; default `admin` |
+| `BANDAI30_ADMIN_PASS` | its password; unset means a random one, printed once in the log |
+| `BANDAI30_NO_AUTH` | `1` turns login off and makes **everyone who can reach the address an administrator** — only behind a trusted network layer |
 | `BANDAI30_SCRAPE_INTERVAL` | e.g. `168h` (weekly); **unset means no automatic refresh ever** |
 | `BANDAI30_DATA_DIR` | host path to bind-mount; must be absolute when compose runs from elsewhere |
 
@@ -282,8 +328,8 @@ faithfully.
 Run `cloudflared` on the host (not as a compose service — that way redeploying
 the app never drops the tunnel) and point the public hostname at
 `http://localhost:3010`. The tunnel egresses, so no inbound port forwarding is
-needed and Cloudflare terminates HTTPS at the edge. Put Cloudflare Access in
-front of it if you run with `BANDAI30_NO_AUTH=1`.
+needed and Cloudflare terminates HTTPS at the edge. With
+`BANDAI30_NO_AUTH=1`, put Cloudflare Access in front of it.
 
 ### One-time legacy import
 
@@ -297,35 +343,47 @@ It's idempotent (skips IDs that already exist).
 
 ## API
 
-All endpoints require a session cookie except `/api/auth/login` and the SPA
-itself.
+**Public.** With a session, the catalogue routes also carry that account's marks.
 
-| Endpoint                          | Notes                          |
-|-----------------------------------|--------------------------------|
-| `POST /api/auth/login`            | `{username, password}`         |
-| `POST /api/auth/logout`           |                                |
-| `GET  /api/auth/me`               |                                |
-| `GET  /api/items?series=&q=&...`  | filter list                    |
-| `POST /api/items`                 | create                         |
-| `GET  /api/items/{id}`            |                                |
-| `PUT  /api/items/{id}`            | update                         |
-| `DELETE /api/items/{id}`          |                                |
-| `POST /api/upload`                | multipart file → photo URL     |
-| `GET  /api/items/{id}/photos`     | the owner's own photos         |
-| `POST /api/items/{id}/photos`     | attach one (uploaded path only)|
-| `DELETE /api/items/{id}/photos/{photoID}` | detach one             |
-| `POST /api/scrape`                | start a refresh of everything  |
-| `POST /api/scrape/{slug}`         | start a refresh of one line    |
-| `GET  /api/scrape/status`         | progress of the current run    |
-| `GET  /api/stats`                 | per-series status counts       |
-| `GET  /api/categories?series=`    | distinct categories            |
-| `GET  /api/export`                | downloads full JSON            |
-| `POST /api/import`                | restore JSON                   |
-| `GET  /photos/{name}`             | gated; served from disk        |
-| `GET  /api/health`                | **no session required** — `{ok, version}` |
-| `GET  /api/settings`              | schedules + ntfy; never returns the token |
-| `PUT  /api/settings`              | omit `ntfyToken` to keep the stored one   |
-| `POST /api/settings/ntfy-test`    | send one notification with stored config  |
+| Endpoint | Notes |
+|---|---|
+| `GET /api/health` | `{ok, version}` |
+| `GET /api/auth/me` | `{username, admin, noAuth}`; an empty username is a visitor |
+| `POST /api/auth/login` | `{username, password}` |
+| `POST /api/auth/logout` | |
+| `POST /api/auth/register` | `{invite, username, password}` |
+| `POST /api/auth/passkey/begin`, `/finish?id=` | sign in with a passkey |
+| `GET /api/items?series=&q=&...` | filter list |
+| `GET /api/items/{id}` | with the gallery |
+| `GET /api/collections`, `/api/stats` | |
+| `GET /api/categories?series=`, `/api/franchises?series=` | |
+| `GET /photos/{name}`, `/photos/thumb/{name}` | uploads only to their owner, 404 otherwise |
+
+**Signed in.** Everything here reads and writes the caller's own records.
+
+| Endpoint | Notes |
+|---|---|
+| `PUT /api/items/{id}` | `status`, `nameZh`, `notes`, `photoUrl`; absent fields keep their value, official fields are ignored |
+| `POST /api/upload` | multipart file → photo URL |
+| `GET`, `POST /api/items/{id}/photos` | attach takes an uploaded path only |
+| `DELETE /api/items/{id}/photos/{photoID}` | detach one |
+| `GET /api/export` | catalogue and own marks as JSON |
+| `PUT /api/account/password` | `{current, next}`; ends all other sessions |
+| `GET /api/account/passkeys`, `POST .../begin`, `POST .../finish?id=&label=`, `DELETE .../{id}` | |
+
+**Administrators.**
+
+| Endpoint | Notes |
+|---|---|
+| `POST /api/scrape`, `/api/scrape/{slug}` | start a refresh |
+| `GET /api/scrape/status` | progress of the current run |
+| `POST /api/franchises/refresh` | re-read which work each item belongs to |
+| `GET`, `PUT /api/settings` | never returns the ntfy token; omit `ntfyToken` to keep it |
+| `POST /api/settings/ntfy-test` | send one notification with the stored config |
+| `GET`, `POST /api/backups`, `GET /api/backups/{name}` | list, take, download |
+| `POST /api/import` | restore an export; marks become the caller's |
+| `DELETE /api/items/{id}` | removes it from the catalogue; marks are kept |
+| `GET`, `POST /api/invites`, `DELETE /api/invites/{code}` | |
 
 ## Data layout
 

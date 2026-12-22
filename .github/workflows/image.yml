@@ -240,10 +240,9 @@ jobs:
 
       - name: Verify the catalogue is actually there
         if: steps.check.outputs.ok == 'true'
-        # /api/health deliberately reports no counts — it is the one route
-        # reachable without a session, and the tunnel publishes it. Over
-        # Tailscale we hit the raw port, where BANDAI30_NO_AUTH applies, so the
-        # catalogue can be checked directly. This is what would catch a deploy
+        # /api/health deliberately reports no counts, but browsing the
+        # catalogue needs no session, so it can be read directly. This is what
+        # would catch a deploy
         # that came up on an empty data directory: the failure this app hit
         # once already on the Mac, where a relative path resolved to the CI
         # checkout and the app cheerfully created a blank database there.

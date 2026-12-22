@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -10,7 +11,18 @@ import (
 // would erase them. They are the one kind of picture in this app that cannot
 // be re-downloaded, so they get their own table.
 
-// UserPhoto is a picture the owner added to an item.
+// UploadPrefix starts the name of every file an account uploaded. Scraped files
+// are named after the item they belong to, so the two never collide.
+const UploadPrefix = "upload-"
+
+// CatalogPhoto reports whether url names one of the catalogue's own files, as
+// opposed to an upload or a picture hosted elsewhere.
+func CatalogPhoto(url string) bool {
+	return url == "" || strings.HasPrefix(url, "/photos/") && !strings.HasPrefix(url, "/photos/"+UploadPrefix)
+}
+
+// UserPhoto is a picture an account added to an item. Only that account sees
+// it.
 type UserPhoto struct {
 	ID      int64  `json:"id"`
 	URL     string `json:"url"`
@@ -19,11 +31,11 @@ type UserPhoto struct {
 }
 
 // AddUserPhoto appends a photo to an item and returns it.
-func (s *Store) AddUserPhoto(ctx context.Context, itemID, url, caption string) (*UserPhoto, error) {
+func (s *Store) AddUserPhoto(ctx context.Context, username, itemID, url, caption string) (*UserPhoto, error) {
 	now := time.Now().Unix()
 	res, err := s.DB.ExecContext(ctx,
-		`INSERT INTO user_photos(item_id, url, caption, added_at) VALUES(?,?,?,?)`,
-		itemID, url, caption, now)
+		`INSERT INTO user_photos(username, item_id, url, caption, added_at) VALUES(?,?,?,?,?)`,
+		username, itemID, url, caption, now)
 	if err != nil {
 		return nil, err
 	}
@@ -31,10 +43,10 @@ func (s *Store) AddUserPhoto(ctx context.Context, itemID, url, caption string) (
 	return &UserPhoto{ID: id, URL: url, Caption: caption, AddedAt: now}, nil
 }
 
-// UserPhotos lists an item's own photos, oldest first.
-func (s *Store) UserPhotos(ctx context.Context, itemID string) ([]UserPhoto, error) {
+// UserPhotos lists the photos username added to an item, oldest first.
+func (s *Store) UserPhotos(ctx context.Context, username, itemID string) ([]UserPhoto, error) {
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT id, url, caption, added_at FROM user_photos WHERE item_id=? ORDER BY id`, itemID)
+		`SELECT id, url, caption, added_at FROM user_photos WHERE username=? AND item_id=? ORDER BY id`, username, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -50,12 +62,12 @@ func (s *Store) UserPhotos(ctx context.Context, itemID string) ([]UserPhoto, err
 	return out, rows.Err()
 }
 
-// DeleteUserPhoto removes one, scoped to its item so a stray id can't reach
-// another item's pictures. Reports whether a row actually went away, so the
+// DeleteUserPhoto removes one, scoped to its owner and item so an id cannot
+// reach another account's pictures. Reports whether a row actually went away, so the
 // caller doesn't log a deletion that never happened.
-func (s *Store) DeleteUserPhoto(ctx context.Context, itemID string, id int64) (bool, error) {
+func (s *Store) DeleteUserPhoto(ctx context.Context, username, itemID string, id int64) (bool, error) {
 	res, err := s.DB.ExecContext(ctx,
-		`DELETE FROM user_photos WHERE id=? AND item_id=?`, id, itemID)
+		`DELETE FROM user_photos WHERE id=? AND username=? AND item_id=?`, id, username, itemID)
 	if err != nil {
 		return false, err
 	}
@@ -63,10 +75,11 @@ func (s *Store) DeleteUserPhoto(ctx context.Context, itemID string, id int64) (b
 	return n > 0, err
 }
 
-// UserPhotoCounts returns how many own photos each item has, for the list view.
-func (s *Store) UserPhotoCounts(ctx context.Context) (map[string]int, error) {
+// UserPhotoCounts returns how many photos username added to each item, for the
+// list view.
+func (s *Store) UserPhotoCounts(ctx context.Context, username string) (map[string]int, error) {
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT item_id, COUNT(*) FROM user_photos GROUP BY item_id`)
+		`SELECT item_id, COUNT(*) FROM user_photos WHERE username=? GROUP BY item_id`, username)
 	if err != nil {
 		return nil, err
 	}

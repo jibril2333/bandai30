@@ -23,12 +23,15 @@ type Server struct {
 	Scraper   *scrape.Client
 	PhotosDir string
 	WebFS     fs.FS           // embedded SPA (web/*)
-	NoAuth    bool            // if true, bypass session auth; everyone is "anon"
+	NoAuth    *store.User     // when set, login is off and every request is this account
 	BaseCtx   context.Context // process lifetime; outlives any single request
 	Version   string          // commit this binary was built from; reported by /api/health
 
 	verOnce  sync.Once
 	assetVer string
+
+	throttle *auth.Throttle
+	passkeys *auth.Passkeys
 }
 
 // assetVersion is a short hash of the embedded UI files. It changes on every
@@ -48,63 +51,88 @@ func (s *Server) assetVersion() string {
 }
 
 // Handler returns the root http.Handler with all routes registered.
+//
+// Every route is in one of four groups. Looking at the catalogue is public;
+// what an account recorded is only ever read and written as that account;
+// running the site is for administrators.
 func (s *Server) Handler() http.Handler {
+	s.throttle = auth.NewThrottle()
+	s.passkeys = auth.NewPasskeys(s.Store)
+
 	mux := http.NewServeMux()
-
-	// Public, and deliberately so — see health().
-	mux.HandleFunc("GET /api/health", s.health)
-
-	// Public auth endpoints.
-	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
-	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
-	mux.HandleFunc("GET /api/auth/me", s.handleMe)
-
-	// Authenticated endpoints. In NoAuth mode the wrapper is a no-op so the
-	// "anon" user injected by AnonMiddleware satisfies CurrentUser().
-	authd := func(h http.HandlerFunc) http.Handler {
-		if s.NoAuth {
-			return http.HandlerFunc(h)
+	public := func(route string, h http.HandlerFunc) { mux.Handle(route, h) }
+	user := func(route string, h http.HandlerFunc) { mux.Handle(route, auth.RequireUser(h)) }
+	admin := func(route string, h http.HandlerFunc) { mux.Handle(route, auth.RequireAdmin(h)) }
+	// Accounts themselves. With login off there are none to manage, and the
+	// stand-in user has no row for a password or a passkey to hang on.
+	login := func(h http.HandlerFunc) http.HandlerFunc {
+		if s.NoAuth != nil {
+			return func(w http.ResponseWriter, r *http.Request) {
+				writeErr(w, http.StatusNotFound, "此站点未启用登录")
+			}
 		}
-		return auth.RequireAuth(http.HandlerFunc(h))
+		return h
 	}
-	// Photos: gated behind auth (or open in NoAuth mode).
-	mux.Handle("GET /photos/{name}", authd(s.servePhoto))
-	// Downscaled copies for the grid; see thumb.go for why.
-	mux.Handle("GET /photos/thumb/{name}", authd(s.serveThumb))
 
-	mux.Handle("GET /api/items", authd(s.listItems))
-	mux.Handle("POST /api/items", authd(s.createItem))
-	mux.Handle("GET /api/items/{id}", authd(s.getItem))
-	mux.Handle("PUT /api/items/{id}", authd(s.updateItem))
-	mux.Handle("DELETE /api/items/{id}", authd(s.deleteItem))
-	mux.Handle("POST /api/upload", authd(s.uploadPhoto))
-	mux.Handle("GET /api/items/{id}/photos", authd(s.listUserPhotos))
-	mux.Handle("POST /api/items/{id}/photos", authd(s.addUserPhoto))
-	mux.Handle("DELETE /api/items/{id}/photos/{photoID}", authd(s.deleteUserPhoto))
-	mux.Handle("POST /api/scrape", authd(s.startScrape))
-	mux.Handle("POST /api/scrape/{slug}", authd(s.startScrape))
-	mux.Handle("GET /api/scrape/status", authd(s.scrapeStatus))
-	mux.Handle("GET /api/settings", authd(s.getSettings))
-	mux.Handle("PUT /api/settings", authd(s.putSettings))
-	mux.Handle("POST /api/settings/ntfy-test", authd(s.testNtfy))
-	mux.Handle("GET /api/backups", authd(s.listBackups))
-	mux.Handle("POST /api/backups", authd(s.runBackup))
-	mux.Handle("GET /api/backups/{name}", authd(s.downloadBackup))
-	mux.Handle("GET /api/collections", authd(s.listCollections))
-	mux.Handle("GET /api/stats", authd(s.statsHandler))
-	mux.Handle("GET /api/categories", authd(s.categoriesHandler))
-	mux.Handle("GET /api/franchises", authd(s.franchisesHandler))
-	mux.Handle("POST /api/franchises/refresh", authd(s.retagFranchises))
-	mux.Handle("GET /api/export", authd(s.exportJSON))
-	mux.Handle("POST /api/import", authd(s.importJSON))
+	public("GET /api/health", s.health)
+	public("GET /api/auth/me", s.handleMe)
+	public("POST /api/auth/login", login(s.handleLogin))
+	public("POST /api/auth/logout", login(s.handleLogout))
+	public("POST /api/auth/register", login(s.handleRegister))
+	public("POST /api/auth/passkey/begin", login(s.beginPasskeyLogin))
+	public("POST /api/auth/passkey/finish", login(s.finishPasskeyLogin))
+
+	// The catalogue. Signed in, these carry that account's marks as well.
+	public("GET /api/items", s.listItems)
+	public("GET /api/items/{id}", s.getItem)
+	public("GET /api/collections", s.listCollections)
+	public("GET /api/stats", s.statsHandler)
+	public("GET /api/categories", s.categoriesHandler)
+	public("GET /api/franchises", s.franchisesHandler)
+	// Uploads share these two routes and are refused to all but their owner;
+	// see photoAllowed. thumb.go explains the downscaled copies.
+	public("GET /photos/{name}", s.servePhoto)
+	public("GET /photos/thumb/{name}", s.serveThumb)
+
+	user("PUT /api/items/{id}", s.updateItem)
+	user("POST /api/upload", s.uploadPhoto)
+	user("GET /api/items/{id}/photos", s.listUserPhotos)
+	user("POST /api/items/{id}/photos", s.addUserPhoto)
+	user("DELETE /api/items/{id}/photos/{photoID}", s.deleteUserPhoto)
+	user("GET /api/export", s.exportJSON)
+	user("PUT /api/account/password", login(s.changePassword))
+	user("GET /api/account/passkeys", login(s.listPasskeys))
+	user("POST /api/account/passkeys/begin", login(s.beginPasskeyRegister))
+	user("POST /api/account/passkeys/finish", login(s.finishPasskeyRegister))
+	user("DELETE /api/account/passkeys/{id}", login(s.deletePasskey))
+
+	admin("POST /api/items", s.createItem)
+	admin("DELETE /api/items/{id}", s.deleteItem)
+	admin("POST /api/import", s.importJSON)
+	admin("POST /api/scrape", s.startScrape)
+	admin("POST /api/scrape/{slug}", s.startScrape)
+	admin("GET /api/scrape/status", s.scrapeStatus)
+	admin("POST /api/franchises/refresh", s.retagFranchises)
+	admin("GET /api/settings", s.getSettings)
+	admin("PUT /api/settings", s.putSettings)
+	admin("POST /api/settings/ntfy-test", s.testNtfy)
+	admin("GET /api/backups", s.listBackups)
+	admin("POST /api/backups", s.runBackup)
+	admin("GET /api/backups/{name}", s.downloadBackup)
+	admin("GET /api/invites", login(s.listInvites))
+	admin("POST /api/invites", login(s.createInvite))
+	admin("DELETE /api/invites/{code}", login(s.deleteInvite))
 
 	// SPA: fall back to index.html for any unknown GET so hash routes work.
 	mux.HandleFunc("/", s.serveSPA)
 
-	if s.NoAuth {
-		return auth.AnonMiddleware(mux)
+	// A state-changing request sent by another site's page is refused outright,
+	// on top of the session cookie being SameSite=Lax.
+	h := http.NewCrossOriginProtection().Handler(mux)
+	if s.NoAuth != nil {
+		return auth.FixedUser(s.NoAuth, h)
 	}
-	return auth.Middleware(s.Store, mux)
+	return auth.Middleware(s.Store, h)
 }
 
 func (s *Server) serveSPA(w http.ResponseWriter, r *http.Request) {
@@ -151,9 +179,27 @@ func (s *Server) serveIndex(w http.ResponseWriter) {
 	_, _ = io.WriteString(w, html)
 }
 
+// photoAllowed reports whether this request may have a file from photos/, and
+// sets how it may be cached. The catalogue's pictures are for everyone; an
+// upload exists only for the account that made it, and answers everyone else
+// as if it were not there.
+func (s *Server) photoAllowed(w http.ResponseWriter, r *http.Request, name string) bool {
+	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	if !strings.HasPrefix(name, store.UploadPrefix) {
+		return true
+	}
+	// private: a CDN in front must not keep a copy to hand to the next caller.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	owner, err := s.Store.UploadOwner(ctxOf(r), name)
+	return err == nil && owner != "" && owner == auth.CurrentUser(r)
+}
+
 func (s *Server) servePhoto(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+	if !s.photoAllowed(w, r, name) {
 		http.NotFound(w, r)
 		return
 	}
@@ -162,9 +208,9 @@ func (s *Server) servePhoto(w http.ResponseWriter, r *http.Request) {
 	// replaced in place once Bandai publishes the real shot. With no
 	// Cache-Control the browser applies heuristic freshness and keeps serving
 	// the old bytes without ever asking — the logo appeared to survive a
-	// refresh that had in fact already fixed it. "no-cache" still allows
-	// caching, it just forces revalidation, so the usual answer is a 304.
-	w.Header().Set("Cache-Control", "no-cache")
+	// refresh that had in fact already fixed it. "no-cache" (set by
+	// photoAllowed) still allows caching, it just forces revalidation, so the
+	// usual answer is a 304.
 	http.ServeFile(w, r, path)
 }
 
@@ -172,6 +218,8 @@ func (s *Server) servePhoto(w http.ResponseWriter, r *http.Request) {
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	// Most answers depend on who is asking.
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	if body != nil {
 		_ = json.NewEncoder(w).Encode(body)

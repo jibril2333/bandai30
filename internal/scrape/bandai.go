@@ -162,7 +162,6 @@ func (c *Client) scrapePage(ctx context.Context, brand, series string, page int,
 			Name:        title,
 			ReleaseDate: date,
 			Price:       price,
-			Status:      "none",
 		}
 		if existing != nil {
 			it.PhotoURL = existing.PhotoURL

@@ -9,11 +9,11 @@ import (
 	"github.com/rei/bandai30/internal/store"
 )
 
-// The owner's own photos are the one kind this app cannot re-fetch, so they
+// An account's own photos are the one kind this app cannot re-fetch, so they
 // are stored apart from the scraped gallery and audited like a status change.
 
 func (s *Server) listUserPhotos(w http.ResponseWriter, r *http.Request) {
-	photos, err := s.Store.UserPhotos(ctxOf(r), r.PathValue("id"))
+	photos, err := s.Store.UserPhotos(ctxOf(r), auth.CurrentUser(r), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -45,15 +45,15 @@ func (s *Server) addUserPhoto(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	// Only files this server stored. An arbitrary URL would leave the picture
-	// on someone else's host, where it can vanish or change under us — the
-	// opposite of what "my photo" is supposed to mean.
-	if !strings.HasPrefix(in.URL, "/photos/") || strings.Contains(in.URL, "..") {
-		writeErr(w, http.StatusBadRequest, "url must be an uploaded /photos/ path")
+	// Only files this account stored here. An arbitrary URL would leave the
+	// picture on someone else's host, where it can vanish or change under us —
+	// the opposite of what "my photo" is supposed to mean.
+	if !s.ownsUpload(r, in.URL) {
+		writeErr(w, http.StatusBadRequest, "url must be a photo you uploaded")
 		return
 	}
 
-	p, err := s.Store.AddUserPhoto(ctx, id, in.URL, strings.TrimSpace(in.Caption))
+	p, err := s.Store.AddUserPhoto(ctx, auth.CurrentUser(r), id, in.URL, strings.TrimSpace(in.Caption))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -69,13 +69,13 @@ func (s *Server) deleteUserPhoto(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad photo id")
 		return
 	}
-	gone, err := s.Store.DeleteUserPhoto(ctxOf(r), id, pid)
+	gone, err := s.Store.DeleteUserPhoto(ctxOf(r), auth.CurrentUser(r), id, pid)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if !gone {
-		// Either already deleted or the id belongs to another item. Say so
+		// Already deleted, or not theirs. Say so
 		// rather than writing an audit row for a deletion that didn't happen —
 		// that log is the record of last resort when the database is damaged.
 		writeErr(w, http.StatusNotFound, "not found")

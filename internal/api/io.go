@@ -16,7 +16,7 @@ type exportPayload struct {
 }
 
 func (s *Server) exportJSON(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Store.ListItems(ctxOf(r), store.ItemFilter{})
+	items, err := s.Store.ListItems(ctxOf(r), store.ItemFilter{User: auth.CurrentUser(r)})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -54,7 +54,7 @@ func (s *Server) importJSON(w http.ResponseWriter, r *http.Request) {
 		if it.Series == "" {
 			it.Series = "30MS"
 		}
-		if err := s.Store.UpsertItem(ctxOf(r), &it); err != nil {
+		if err := s.Store.ImportItem(ctxOf(r), auth.CurrentUser(r), &it); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}

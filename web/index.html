@@ -20,8 +20,14 @@
   <nav id="seriesnav"></nav>
   <div class="spacer"></div>
   <button id="theme-btn" class="ghost icon-btn" aria-label="切换深浅色">🌙</button>
-  <span id="me" class="me"></span>
-  <button id="logout-btn" class="ghost">登出</button>
+  <button id="login-btn" class="primary" hidden>登录</button>
+  <details id="me-menu" class="me-menu" hidden>
+    <summary id="me-avatar" class="avatar" aria-label="账号"></summary>
+    <div class="me-pop">
+      <div id="me-name" class="me-name"></div>
+      <button id="logout-btn" class="ghost">登出</button>
+    </div>
+  </details>
 </header>
 
 <main id="main"></main>
@@ -36,7 +42,7 @@
     <div class="view-namezh" id="v-namezh" hidden></div>
     <dl class="view-facts" id="v-facts"></dl>
     <a id="v-official" class="official-link" target="_blank" rel="noopener noreferrer" hidden>🔗 在官网查看 ↗</a>
-    <div class="view-section">
+    <div class="view-section" id="v-status-wrap">
       <div class="view-section-label">我的状态</div>
       <div class="status-pills" id="v-status"></div>
     </div>
@@ -45,7 +51,7 @@
       <div class="view-section-label">备注</div>
       <div class="view-notes" id="v-notes"></div>
     </div>
-    <div class="modal-actions">
+    <div class="modal-actions" id="v-actions">
       <div class="spacer"></div>
       <button id="view-edit" class="primary">编辑</button>
     </div>
@@ -56,21 +62,15 @@
   <div class="modal" id="modal-card">
     <h2 id="modal-title">编辑</h2>
     <a id="f-official" class="official-link" target="_blank" rel="noopener noreferrer" hidden>🔗 在官网查看 ↗</a>
-    <div id="f-lock-note" class="lock-note" hidden>🔒 官方数据已锁定，仅可编辑：状态 / 中文名 / 备注 / 照片</div>
-    <div class="field"><label>名称 (日/英)</label><input id="f-name" type="text"></div>
+    <div class="lock-note">🔒 官方数据已锁定，仅可编辑：状态 / 中文名 / 备注 / 照片</div>
+    <div class="field"><label>名称 (日/英)</label><input id="f-name" type="text" readonly></div>
     <div class="field"><label>中文名</label><input id="f-nameZh" type="text"></div>
     <div class="field-row">
       <div class="field"><label>系列</label>
-        <select id="f-series">
-          <option value="30MS">30MS</option>
-          <option value="30MP">30MP</option>
-          <option value="30MM">30MM</option>
-          <option value="30MF">30MF</option>
-        </select>
+        <input id="f-series" type="text" readonly>
       </div>
-      <div class="field"><label>分类</label><input id="f-category" type="text" list="cats"></div>
+      <div class="field"><label>分类</label><input id="f-category" type="text" readonly></div>
     </div>
-    <datalist id="cats"></datalist>
     <div class="field"><label>状态</label>
       <select id="f-status">
         <option value="none">未拥有</option>
@@ -82,8 +82,8 @@
       </select>
     </div>
     <div class="field-row">
-      <div class="field"><label>发售日</label><input id="f-release" type="text" placeholder="2026-11 或 2024-09-28"></div>
-      <div class="field"><label>定价</label><input id="f-price" type="text" placeholder="2,200Yen"></div>
+      <div class="field"><label>发售日</label><input id="f-release" type="text" readonly></div>
+      <div class="field"><label>定价</label><input id="f-price" type="text" readonly></div>
     </div>
     <div class="field">
       <label>照片</label>

@@ -4,7 +4,7 @@ import (
 	"net/http"
 )
 
-// health is the one endpoint that does NOT require a session.
+// health answers without a session.
 //
 // Two callers need it and neither can log in: Docker's healthcheck, which
 // runs inside the container, and the deploy workflow, which polls the NAS
@@ -14,9 +14,8 @@ import (
 // check mean anything.
 //
 // It reports the commit and nothing else. A count of items would make the
-// "deployed onto an empty data dir" failure visible here too, but this is the
-// only route reachable without auth, and the tunnel publishes it; the deploy
-// checks the catalogue separately over Tailscale, where auth is off anyway.
+// "deployed onto an empty data dir" failure visible here too, but the deploy
+// checks that separately by reading the catalogue itself.
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	// A round-trip through SQLite, so a corrupt or unreadable database reports
 	// unhealthy instead of merely proving the process still holds the port.

@@ -57,7 +57,6 @@ func (c *Client) FetchItem(ctx context.Context, itemID, series string) (*Report,
 		Name:        name,
 		Price:       parsePriceDigits(detailField(body, "価格")),
 		ReleaseDate: parseDate(detailField(body, "発売日")),
-		Status:      "none",
 	}
 	if ex, _ := c.Store.GetItem(ctx, itemID); ex != nil {
 		it.PhotoURL = ex.PhotoURL

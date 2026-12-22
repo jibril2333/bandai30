@@ -37,6 +37,7 @@ func main() {
 	fixPrices := flag.Bool("fix-prices", false, "normalize every item's price to a bare number, then exit")
 	fetchItem := flag.String("fetch-item", "", "fetch specific items missed by the listing: 'SERIES:itemID[,SERIES:itemID...]', then exit")
 	noAuth := flag.Bool("no-auth", envBool("BANDAI30_NO_AUTH"), "disable application-level login (network layer must enforce trust)")
+	resetPassword := flag.String("reset-password", "", "give an account a new random password, print it, then exit")
 	flag.Parse()
 
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
@@ -149,18 +150,26 @@ func main() {
 		}
 	}
 
-	if !*noAuth {
-		created, err := auth.EnsureSeedUser(ctx, st,
-			os.Getenv("BANDAI30_ADMIN_USER"),
-			os.Getenv("BANDAI30_ADMIN_PASS"))
+	if *resetPassword != "" {
+		name := auth.NormalizeUsername(*resetPassword)
+		if u, err := st.GetUser(ctx, name); err != nil || u == nil {
+			log.Fatalf("reset-password: no account named %q (%v)", name, err)
+		}
+		pw := auth.RandomString(12)
+		hash, err := auth.HashPassword(pw)
+		if err == nil {
+			err = st.SetPassword(ctx, name, hash, "")
+		}
 		if err != nil {
-			log.Fatalf("seed user: %v", err)
+			log.Fatalf("reset-password: %v", err)
 		}
-		if created != "" {
-			log.Printf("created admin user: %s", created)
-		}
-	} else {
-		log.Print("running with --no-auth: all endpoints open, current user = \"anon\"")
+		fmt.Printf("%s 的新密码：%s\n", name, pw)
+		return
+	}
+
+	localUser, err := setupAccounts(ctx, st, *noAuth)
+	if err != nil {
+		log.Fatalf("accounts: %v", err)
 	}
 
 	go reapSessions(ctx, st)
@@ -200,7 +209,7 @@ func main() {
 		Scraper:   scraper,
 		PhotosDir: photosDir,
 		WebFS:     webFS,
-		NoAuth:    *noAuth,
+		NoAuth:    localUser,
 		BaseCtx:   ctx,
 		Version:   version,
 	}
@@ -227,6 +236,49 @@ func main() {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	fmt.Println("bye")
+}
+
+// setupAccounts makes sure somebody can sign in, or, with login off, returns
+// the account every request is made as.
+func setupAccounts(ctx context.Context, st *store.Store, noAuth bool) (*store.User, error) {
+	if noAuth {
+		log.Print("running with --no-auth: anyone who can reach this address is an administrator")
+		// The administrator if there is one, so turning login off shows the
+		// same collection rather than an empty one.
+		u, err := st.FirstAdmin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if u == nil {
+			u = &store.User{Username: store.LocalUser, IsAdmin: true}
+		}
+		return u, nil
+	}
+	name, password, err := auth.EnsureAdmin(ctx, st, os.Getenv("BANDAI30_ADMIN_USER"), os.Getenv("BANDAI30_ADMIN_PASS"))
+	if err != nil {
+		return nil, err
+	}
+	if name != "" && password == "" {
+		log.Printf("created administrator %q with the password from BANDAI30_ADMIN_PASS", name)
+	} else if name != "" {
+		// A block, because it is the one thing in this log that has to be
+		// read, and it is never printed again.
+		fmt.Printf("\n  ┌─────────────────────────────────────────────\n"+
+			"  │ 已创建管理员账号（仅此一次）\n"+
+			"  │   用户名：%s\n"+
+			"  │   密码：%s\n"+
+			"  │ 登录后可在设置页修改密码\n"+
+			"  └─────────────────────────────────────────────\n\n", name, password)
+	}
+	owner, err := st.FirstAdmin(ctx)
+	if err != nil || owner == nil {
+		return nil, err
+	}
+	n, err := st.AdoptLocal(ctx, owner.Username)
+	if err == nil && n > 0 {
+		log.Printf("%d marked item(s) recorded without login now belong to %q", n, owner.Username)
+	}
+	return nil, err
 }
 
 // firstRunScrape populates a brand-new database in the background.
@@ -574,7 +626,7 @@ func seedFromJSON(ctx context.Context, st *store.Store, path string) (int, error
 		if existing != nil {
 			continue // never clobber existing rows on re-seed
 		}
-		if err := st.UpsertItem(ctx, &it); err != nil {
+		if err := st.ImportItem(ctx, store.LocalUser, &it); err != nil {
 			return n, err
 		}
 		n++

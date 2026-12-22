@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	_ "golang.org/x/image/webp" // tamashiiweb serves its photographs as WebP
@@ -37,7 +36,7 @@ var thumbLocks sync.Map
 
 func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+	if !s.photoAllowed(w, r, name) {
 		http.NotFound(w, r)
 		return
 	}
@@ -53,14 +52,10 @@ func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request) {
 		if err := s.makeThumb(src, dst); err != nil {
 			// A cover we cannot shrink is still a cover. Serving the original
 			// is slower than a thumbnail and better than a broken image.
-			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, src)
 			return
 		}
 	}
-	// Same reasoning as servePhoto: a placeholder cover is replaced in place,
-	// so the URL outlives its contents and must be revalidated.
-	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, dst)
 }
 

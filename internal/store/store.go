@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +17,14 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-// Item is one product in the catalog.
+// LocalUser owns whatever is recorded while the app runs without login. The
+// first administrator takes those records over; see AdoptLocal.
+const LocalUser = "anon"
+
+// Item is one product in the catalogue, together with what one account has
+// recorded about it. Status, NameZh and Notes are that account's; PhotoURL is
+// theirs when they chose a cover, and the catalogue's otherwise. Read without
+// an account, they are "none" and empty.
 type Item struct {
 	ID          string `json:"id"`
 	Series      string `json:"series"`
@@ -35,6 +43,7 @@ type Item struct {
 
 // ItemFilter narrows ListItems results.
 type ItemFilter struct {
+	User      string // whose marks to attach; "" = the bare catalogue
 	Series    string
 	Category  string
 	Franchise string
@@ -46,7 +55,8 @@ type ItemFilter struct {
 }
 
 type Store struct {
-	DB *sql.DB
+	DB  *sql.DB
+	dir string // where the database file lives
 }
 
 // Open opens (or creates) the SQLite database at path and applies the schema.
@@ -61,7 +71,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
-	s := &Store{DB: db}
+	s := &Store{DB: db, dir: filepath.Dir(path)}
 	if err := s.migrate(context.Background()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
@@ -109,7 +119,98 @@ func (s *Store) migrate(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	// Accounts that predate the distinction could do everything.
+	if !s.columnExists(ctx, "users", "is_admin") {
+		if _, err := s.DB.ExecContext(ctx, `ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+		if _, err := s.DB.ExecContext(ctx, `UPDATE users SET is_admin=1`); err != nil {
+			return err
+		}
+	}
+	if s.columnExists(ctx, "items", "status") {
+		if err := s.splitUserFields(ctx); err != nil {
+			return fmt.Errorf("move marks to user_items: %w", err)
+		}
+	}
+	if _, err := s.DB.ExecContext(ctx, `DROP INDEX IF EXISTS idx_user_photos_item`); err != nil {
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_user_photos_owner ON user_photos(username, item_id, id)`)
+	return err
+}
+
+// splitUserFields moves what the owner recorded out of the catalogue table and
+// into user_items, under LocalUser, then drops the old columns.
+//
+// The columns go rather than linger: a leftover items.status would still be in
+// every backup and every careless SELECT *, holding one person's collection in
+// a table that is now read by everyone. They exist nowhere else, so a verified
+// snapshot is taken first and the row counts are compared before anything is
+// dropped. All of it is one transaction.
+func (s *Store) splitUserFields(ctx context.Context) error {
+	if n, err := s.ItemCount(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		if _, err := s.Backup(ctx, filepath.Join(s.dir, "backups")); err != nil {
+			return fmt.Errorf("snapshot before migrating: %w", err)
+		}
+	}
+	// Looked up before the transaction: there is a single connection, and a
+	// query outside the transaction would wait for it forever.
+	photosHaveOwner := s.columnExists(ctx, "user_photos", "username")
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	exec := func(q string, args ...any) {
+		if err == nil {
+			_, err = tx.ExecContext(ctx, q, args...)
+		}
+	}
+	// A cover outside the catalogue's own files is one the owner chose.
+	const ownCover = `(photo_url LIKE '/photos/upload-%' OR (photo_url != '' AND photo_url NOT LIKE '/photos/%'))`
+	const marked = `(status NOT IN ('none', '') OR name_zh != '' OR notes != '' OR ` + ownCover + `)`
+
+	var want, got int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE `+marked).Scan(&want); err != nil {
+		return err
+	}
+	exec(`INSERT INTO user_items(username, item_id, status, name_zh, notes, photo_url, updated_at)
+	      SELECT ?, id, CASE status WHEN '' THEN 'none' ELSE status END, name_zh, notes,
+	             CASE WHEN `+ownCover+` THEN photo_url ELSE '' END, updated_at
+	      FROM items WHERE `+marked, LocalUser)
+	if err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_items WHERE username=?`, LocalUser).Scan(&got); err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("copied %d of %d marked items", got, want)
+	}
+	// The catalogue falls back to the item's first gallery shot; a scrape
+	// fills in the ones that have none.
+	exec(`UPDATE items SET photo_url = COALESCE(
+	        (SELECT url FROM item_photos p WHERE p.item_id = items.id ORDER BY idx LIMIT 1), '')
+	      WHERE ` + ownCover)
+	if !photosHaveOwner {
+		exec(`ALTER TABLE user_photos ADD COLUMN username TEXT NOT NULL DEFAULT 'anon'`)
+	}
+	exec(`INSERT OR IGNORE INTO uploads(name, username, created_at)
+	      SELECT substr(url, 9), ?, added_at FROM user_photos WHERE url LIKE '/photos/upload-%'`, LocalUser)
+	exec(`INSERT OR IGNORE INTO uploads(name, username, created_at)
+	      SELECT substr(photo_url, 9), ?, updated_at FROM user_items WHERE photo_url LIKE '/photos/upload-%'`, LocalUser)
+	exec(`DROP INDEX IF EXISTS idx_items_status`)
+	exec(`ALTER TABLE items DROP COLUMN status`)
+	exec(`ALTER TABLE items DROP COLUMN notes`)
+	exec(`ALTER TABLE items DROP COLUMN name_zh`)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) columnExists(ctx context.Context, table, col string) bool {
@@ -131,39 +232,13 @@ func (s *Store) Close() error { return s.DB.Close() }
 
 // --- Items ---
 
-// UpsertItem writes every column, user fields included. This is the path for
-// a deliberate edit: the edit form, a JSON import, a restore. Scrapers must
-// use UpsertCatalog instead.
-func (s *Store) UpsertItem(ctx context.Context, it *Item) error {
-	now := time.Now().Unix()
-	if it.CreatedAt == 0 {
-		it.CreatedAt = now
-	}
-	it.UpdatedAt = now
-	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO items(id, series, category, name, name_zh, release_date, price, status, notes, photo_url, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET
-			series=excluded.series, category=excluded.category, name=excluded.name, name_zh=excluded.name_zh,
-			release_date=excluded.release_date, price=excluded.price, status=excluded.status,
-			notes=excluded.notes, photo_url=excluded.photo_url, updated_at=excluded.updated_at`,
-		it.ID, it.Series, it.Category, it.Name, it.NameZh, it.ReleaseDate, it.Price, it.Status, it.Notes,
-		it.PhotoURL, it.CreatedAt, it.UpdatedAt)
-	return err
-}
-
-// UpsertCatalog writes the fields that belong to the official catalogue and
-// leaves everything the user owns alone. Every scraper goes through it.
+// UpsertCatalog writes the official catalogue. Every scraper goes through it.
+// What accounts recorded is in user_items, which it cannot reach.
 //
-// The guarantee lives here, in SQL, rather than in each scraper: name_zh,
-// notes and status are simply absent from the UPDATE list, so no caller can
-// blank them by forgetting to copy the old row first. Losing them would be
-// unrecoverable — they exist nowhere but this database.
-//
-// Official fields are only overwritten by a NON-EMPTY value. A listing that
-// momentarily omits a price (a rendering change, an "オープン価格" placeholder)
-// would otherwise wipe a good one. photo_url likewise sticks once set: it may
-// point at a photo the user uploaded.
+// Fields are only overwritten by a NON-EMPTY value. A listing that momentarily
+// omits a price (a rendering change, an "オープン価格" placeholder) would
+// otherwise wipe a good one. photo_url sticks once set; replacing a
+// placeholder goes through SetPhotoURL.
 func (s *Store) UpsertCatalog(ctx context.Context, it *Item) error {
 	now := time.Now().Unix()
 	if it.CreatedAt == 0 {
@@ -171,8 +246,8 @@ func (s *Store) UpsertCatalog(ctx context.Context, it *Item) error {
 	}
 	it.UpdatedAt = now
 	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO items(id, series, category, name, name_zh, release_date, price, status, notes, photo_url, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+		INSERT INTO items(id, series, category, name, release_date, price, photo_url, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			series=excluded.series,
 			category=excluded.category,
@@ -181,7 +256,7 @@ func (s *Store) UpsertCatalog(ctx context.Context, it *Item) error {
 			price=CASE WHEN excluded.price != '' THEN excluded.price ELSE items.price END,
 			photo_url=CASE WHEN items.photo_url != '' THEN items.photo_url ELSE excluded.photo_url END,
 			updated_at=excluded.updated_at`,
-		it.ID, it.Series, it.Category, it.Name, it.NameZh, it.ReleaseDate, it.Price, it.Status, it.Notes,
+		it.ID, it.Series, it.Category, it.Name, it.ReleaseDate, it.Price,
 		it.PhotoURL, it.CreatedAt, it.UpdatedAt)
 	return err
 }
@@ -282,10 +357,28 @@ func (s *Store) ItemsWithoutGallery(ctx context.Context, series string) ([]strin
 	return out, rows.Err()
 }
 
-func (s *Store) GetItem(ctx context.Context, id string) (*Item, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT id, series, category, name, name_zh, release_date, price, status, notes, photo_url, franchise, created_at, updated_at FROM items WHERE id=?`, id)
+// itemSelect reads catalogue rows with one account's marks attached. Its first
+// argument is the username; "" matches no row and yields the bare catalogue.
+const itemSelect = `SELECT i.id, i.series, i.category, i.name, COALESCE(u.name_zh, ''),
+		i.release_date, i.price, COALESCE(u.status, 'none'), COALESCE(u.notes, ''),
+		COALESCE(NULLIF(u.photo_url, ''), i.photo_url), i.franchise, i.created_at, i.updated_at
+	FROM items i LEFT JOIN user_items u ON u.item_id = i.id AND u.username = ?`
+
+func scanItem(sc interface{ Scan(...any) error }) (Item, error) {
 	var it Item
-	err := row.Scan(&it.ID, &it.Series, &it.Category, &it.Name, &it.NameZh, &it.ReleaseDate, &it.Price, &it.Status, &it.Notes, &it.PhotoURL, &it.Franchise, &it.CreatedAt, &it.UpdatedAt)
+	err := sc.Scan(&it.ID, &it.Series, &it.Category, &it.Name, &it.NameZh, &it.ReleaseDate, &it.Price,
+		&it.Status, &it.Notes, &it.PhotoURL, &it.Franchise, &it.CreatedAt, &it.UpdatedAt)
+	return it, err
+}
+
+// GetItem returns the catalogue row alone, or nil when there is none.
+func (s *Store) GetItem(ctx context.Context, id string) (*Item, error) {
+	return s.GetItemFor(ctx, "", id)
+}
+
+// GetItemFor returns an item with username's marks attached.
+func (s *Store) GetItemFor(ctx context.Context, username, id string) (*Item, error) {
+	it, err := scanItem(s.DB.QueryRowContext(ctx, itemSelect+` WHERE i.id=?`, username, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -325,7 +418,7 @@ func (s *Store) SetPrice(ctx context.Context, id, price string) error {
 
 func (s *Store) ListItems(ctx context.Context, f ItemFilter) ([]Item, error) {
 	var conds []string
-	var args []any
+	args := []any{f.User}
 	if f.Series != "" {
 		conds = append(conds, "series=?")
 		args = append(args, f.Series)
@@ -339,14 +432,14 @@ func (s *Store) ListItems(ctx context.Context, f ItemFilter) ([]Item, error) {
 		args = append(args, f.Franchise)
 	}
 	if f.Status != "" {
-		conds = append(conds, "status=?")
+		conds = append(conds, "COALESCE(u.status, 'none')=?")
 		args = append(args, f.Status)
 	}
 	if f.Marked {
-		conds = append(conds, "status != 'none'")
+		conds = append(conds, "u.status != 'none'")
 	}
 	if f.Search != "" {
-		conds = append(conds, "(LOWER(name) LIKE ? OR LOWER(name_zh) LIKE ? OR LOWER(notes) LIKE ?)")
+		conds = append(conds, "(LOWER(i.name) LIKE ? OR LOWER(u.name_zh) LIKE ? OR LOWER(u.notes) LIKE ?)")
 		q := "%" + strings.ToLower(f.Search) + "%"
 		args = append(args, q, q, q)
 	}
@@ -355,8 +448,8 @@ func (s *Store) ListItems(ctx context.Context, f ItemFilter) ([]Item, error) {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 	// Order: items with release_date first (newest first), then undated by id desc.
-	sqlStr := `SELECT id, series, category, name, name_zh, release_date, price, status, notes, photo_url, franchise, created_at, updated_at FROM items` + where +
-		` ORDER BY (release_date != '') DESC, release_date DESC, id DESC`
+	sqlStr := itemSelect + where +
+		` ORDER BY (i.release_date != '') DESC, i.release_date DESC, i.id DESC`
 	if f.Limit > 0 {
 		sqlStr += fmt.Sprintf(" LIMIT %d OFFSET %d", f.Limit, f.Offset)
 	}
@@ -367,8 +460,8 @@ func (s *Store) ListItems(ctx context.Context, f ItemFilter) ([]Item, error) {
 	defer rows.Close()
 	var out []Item
 	for rows.Next() {
-		var it Item
-		if err := rows.Scan(&it.ID, &it.Series, &it.Category, &it.Name, &it.NameZh, &it.ReleaseDate, &it.Price, &it.Status, &it.Notes, &it.PhotoURL, &it.Franchise, &it.CreatedAt, &it.UpdatedAt); err != nil {
+		it, err := scanItem(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -387,8 +480,11 @@ type StatusCounts struct {
 	Done     int `json:"done"`
 }
 
-func (s *Store) SeriesCounts(ctx context.Context) (map[string]*StatusCounts, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT series, status, COUNT(*) FROM items GROUP BY series, status`)
+func (s *Store) SeriesCounts(ctx context.Context, username string) (map[string]*StatusCounts, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT i.series, COALESCE(u.status, 'none') AS st, COUNT(*)
+		FROM items i LEFT JOIN user_items u ON u.item_id = i.id AND u.username = ?
+		GROUP BY i.series, st`, username)
 	if err != nil {
 		return nil, err
 	}
@@ -448,32 +544,6 @@ func (s *Store) CategoriesUsed(ctx context.Context, series string) ([]string, er
 	return out, rows.Err()
 }
 
-// --- Users ---
-
-type User struct {
-	Username     string
-	PasswordHash string
-	CreatedAt    int64
-}
-
-func (s *Store) CreateUser(ctx context.Context, username, passwordHash string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO users(username, password_hash, created_at) VALUES(?,?,?)`, username, passwordHash, time.Now().Unix())
-	return err
-}
-
-func (s *Store) GetUser(ctx context.Context, username string) (*User, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT username, password_hash, created_at FROM users WHERE username=?`, username)
-	var u User
-	err := row.Scan(&u.Username, &u.PasswordHash, &u.CreatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &u, nil
-}
-
 // --- Meta (small persistent key/value bag) ---
 
 // GetMeta returns the stored value, or "" when the key was never set.
@@ -518,45 +588,6 @@ func (s *Store) ItemCount(ctx context.Context) (int, error) {
 	var n int
 	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM items`).Scan(&n)
 	return n, err
-}
-
-func (s *Store) UserCount(ctx context.Context) (int, error) {
-	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
-	return n, err
-}
-
-// --- Sessions ---
-
-func (s *Store) CreateSession(ctx context.Context, token, username string, expiresAt int64) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(token, username, expires_at, created_at) VALUES(?,?,?,?)`, token, username, expiresAt, time.Now().Unix())
-	return err
-}
-
-func (s *Store) LookupSession(ctx context.Context, token string) (username string, ok bool, err error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT username, expires_at FROM sessions WHERE token=?`, token)
-	var u string
-	var exp int64
-	if err = row.Scan(&u, &exp); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	if exp < time.Now().Unix() {
-		return "", false, nil
-	}
-	return u, true, nil
-}
-
-func (s *Store) DeleteSession(ctx context.Context, token string) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token=?`, token)
-	return err
-}
-
-func (s *Store) ReapExpiredSessions(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, time.Now().Unix())
-	return err
 }
 
 // --- Audit ---

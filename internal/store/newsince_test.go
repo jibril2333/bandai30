@@ -86,7 +86,7 @@ func TestMigrateImportedAt(t *testing.T) {
 	if _, err := st.SeedCollections(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertCatalog(ctx, &Item{ID: "01_1", Series: "30MS", Name: "x", Status: "none"}); err != nil {
+	if err := st.UpsertCatalog(ctx, &Item{ID: "01_1", Series: "30MS", Name: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

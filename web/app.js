@@ -31,8 +31,10 @@ const statusSet = type => STATUS_SETS[type] || STATUS_SETS.kit;
 const statusLabel = (key, type) => (STATUS_LABELS[type] || STATUS_LABELS.kit)[key] || key;
 
 const state = {
-  user: null,
-  noAuth: false,
+  user: '',             // '' = visitor: the catalogue, and nobody's marks
+  admin: false,
+  noAuth: false,        // login is off; everyone is the same administrator
+  returnTo: '',         // where to go back to after signing in
   collections: [],      // [{code,slug,name,family,tagline,color,scraper,...}]
   stats: {},            // { code: {total,none,...} }
   items: [],
@@ -55,7 +57,13 @@ const api = {
       opts.body = JSON.stringify(opts.body);
     }
     const r = await fetch(path, { credentials: 'same-origin', ...opts });
-    if (r.status === 401) { state.user = null; renderLogin(); throw new Error('未登录'); }
+    // The session ended while the page was open. (A wrong password is a 401 as
+    // well, and is the login form's to report.)
+    if (r.status === 401 && !path.startsWith('/api/auth/')) {
+      state.user = '';
+      closeModal(); closeView(); renderLogin();
+      throw new Error('请先登录');
+    }
     if (!r.ok) {
       let msg = `HTTP ${r.status}`;
       try { const j = await r.json(); if (j.error) msg = j.error; } catch {}
@@ -67,6 +75,13 @@ const api = {
   me: () => api.fetch('/api/auth/me'),
   login: (u, p) => api.fetch('/api/auth/login', { method: 'POST', body: { username: u, password: p } }),
   logout: () => api.fetch('/api/auth/logout', { method: 'POST' }),
+  register: (body) => api.fetch('/api/auth/register', { method: 'POST', body }),
+  changePassword: (current, next) => api.fetch('/api/account/password', { method: 'PUT', body: { current, next } }),
+  passkeys: () => api.fetch('/api/account/passkeys'),
+  delPasskey: (id) => api.fetch(`/api/account/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  invites: () => api.fetch('/api/invites'),
+  createInvite: () => api.fetch('/api/invites', { method: 'POST' }),
+  delInvite: (code) => api.fetch(`/api/invites/${encodeURIComponent(code)}`, { method: 'DELETE' }),
   collections: () => api.fetch('/api/collections'),
   stats: () => api.fetch('/api/stats'),
   categories: (code) => api.fetch('/api/categories' + (code ? `?series=${encodeURIComponent(code)}` : '')),
@@ -75,10 +90,9 @@ const api = {
     const qs = new URLSearchParams(Object.fromEntries(Object.entries(q || {}).filter(([_, v]) => v && v !== 'all')));
     return api.fetch('/api/items' + (qs.toString() ? `?${qs}` : ''));
   },
-  // PUT only: the catalog comes from scraping, so there is no create path.
-  // isNew and myPhotos are computed for the list and are not item fields; the
-  // server rejects a body containing fields it does not know.
-  saveItem: ({ isNew, myPhotos, ...it }) => api.fetch(`/api/items/${encodeURIComponent(it.id)}`, { method: 'PUT', body: it }),
+  // Only what the account records: status, nameZh, notes, photoUrl. Fields left
+  // out keep their value; the official ones cannot be changed from here.
+  saveItem: (id, patch) => api.fetch(`/api/items/${encodeURIComponent(id)}`, { method: 'PUT', body: patch }),
   deleteItem: (id) => api.fetch(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   upload: (file) => { const fd = new FormData(); fd.append('file', file); return api.fetch('/api/upload', { method: 'POST', body: fd }); },
   // slug omitted = refresh every collection
@@ -100,45 +114,56 @@ const api = {
 
 // ---------- routing ----------
 function currentRoute() {
-  const h = location.hash.replace(/^#\/?/, '').toLowerCase();
+  const [path, query] = location.hash.replace(/^#\/?/, '').split('?');
+  const h = path.toLowerCase();
   if (!h) return { name: 'landing' };
-  if (h === 'mine') return { name: 'mine' };
-  if (h === 'settings') return { name: 'settings' };
+  if (h === 'mine' || h === 'settings' || h === 'login') return { name: h };
+  if (h === 'register') return { name: 'register', invite: new URLSearchParams(query).get('invite') || '' };
   const c = bySlug(h);
   return c ? { name: 'collection', code: c.code } : { name: 'landing' };
 }
 window.addEventListener('hashchange', () => render());
 
+// Go to a route, rendering even when it is the current one.
+function go(hash) {
+  if ((location.hash || '#/') === hash) render();
+  else location.hash = hash;
+}
+
 // ---------- bootstrap ----------
 async function bootstrap() {
-  try {
-    const me = await api.me();
-    state.user = me.username;
-    state.noAuth = !!me.noAuth;
-    await render();
-  } catch {
-    renderLogin();
+  try { await render(); }
+  catch (e) {
+    $('main').innerHTML = `<div class="landing"><div class="empty">读取失败: ${escapeHtml(e.message)}</div></div>`;
   }
 }
 
 async function render() {
-  if (!state.user) { renderLogin(); return; }
-  $('topbar').hidden = false;
-  $('me').textContent = state.noAuth ? '' : state.user;
-  $('logout-btn').hidden = !!state.noAuth;
-  [state.collections, state.stats] = await Promise.all([api.collections(), api.stats()]);
+  // Who is asking is part of every render: signing out in another tab, or an
+  // expired session, changes what the page should show.
+  const [me, collections, stats] = await Promise.all([api.me(), api.collections(), api.stats()]);
+  state.user = me.username;
+  state.admin = me.admin;
+  state.noAuth = me.noAuth;
+  state.collections = collections;
+  state.stats = stats;
+  renderAccountMenu();
   renderNav();
   const r = currentRoute();
-  if (r.name === 'landing') {
+  if (r.name === 'collection') { await loadCollection(r.code); return; }
+  document.documentElement.style.setProperty('--primary', '#e8467a');
+  if (r.name === 'login' || r.name === 'register') {
+    if (state.user) go('#/');
+    else if (r.name === 'login') renderLogin();
+    else renderRegister(r.invite);
+  } else if (r.name === 'landing') {
     await renderLanding();
+  } else if (!state.user) {
+    renderLogin();            // in place, so signing in shows what was asked for
   } else if (r.name === 'settings') {
-    document.documentElement.style.setProperty('--primary', '#e8467a');
     await renderSettings();
-  } else if (r.name === 'mine') {
-    document.documentElement.style.setProperty('--primary', '#e8467a');
-    await renderMine();
   } else {
-    await loadCollection(r.code);
+    await renderMine();
   }
 }
 
@@ -162,7 +187,7 @@ function renderNav() {
     return `<a href="#/${c.slug}" class="${active ? 'active' : ''}" style="--accent:${c.color}">${c.code} <span style="opacity:.6">${total}</span></a>`;
   }).join('');
   const setActive = cur.name === 'settings' ? ' active' : '';
-  $('seriesnav').innerHTML =
+  $('seriesnav').innerHTML = !state.user ? seriesHTML :
     `<a href="#/mine" class="nav-mine${mineActive}" style="--accent:#e8467a">★ 我的</a>` + seriesHTML +
     `<a href="#/settings" class="nav-set${setActive}" style="--accent:#7a7074" title="设置">⚙</a>`;
   // keep the active series visible in the horizontal-scroll nav (mobile)
@@ -171,32 +196,144 @@ function renderNav() {
 }
 
 // ---------- login ----------
+function renderAccountMenu() {
+  $('topbar').hidden = false;
+  $('login-btn').hidden = !!state.user || currentRoute().name === 'login';
+  $('me-menu').hidden = !state.user || state.noAuth;
+  $('me-menu').open = false;
+  $('me-name').textContent = state.user;
+  $('me-avatar').textContent = [...state.user].slice(0, 1).join('').toUpperCase();
+}
+$('login-btn').onclick = () => { state.returnTo = location.hash; go('#/login'); };
+$('logout-btn').onclick = async () => { await api.logout(); closeView(); closeModal(); go('#/'); };
+document.addEventListener('click', e => { if (!$('me-menu').contains(e.target)) $('me-menu').open = false; });
+
+async function signedIn() {
+  const back = state.returnTo;
+  state.returnTo = '';
+  const at = currentRoute().name;
+  if (at === 'login' || at === 'register') go(back || '#/');
+  else await render();
+}
+
+// Real forms with named fields and autocomplete hints: that is what lets a
+// password manager recognise them, fill them in and offer to save.
+function wireForm(id, submit) {
+  const form = $(id), err = form.querySelector('.err');
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const btn = form.querySelector('button.primary');
+    err.textContent = '';
+    btn.disabled = true;
+    try { await submit(Object.fromEntries(new FormData(form))); }
+    catch (e2) { err.textContent = e2.message; }
+    finally { btn.disabled = false; }
+  };
+}
+
+function checkNewPassword(f) {
+  if ([...f.password].length < 8) throw new Error('密码至少 8 位');
+  if (f.password !== f.repeat) throw new Error('两次输入的密码不一致');
+}
+
 function renderLogin() {
-  $('topbar').hidden = true;
+  document.title = '登录 · Bandai 收藏';
   $('main').innerHTML = `
-    <div class="login">
-      <h1>Bandai 收藏</h1>
-      <p>登录后才能查看和编辑收藏</p>
-      <input id="lu" type="text" placeholder="用户名" autocomplete="username">
-      <input id="lp" type="password" placeholder="密码" autocomplete="current-password">
-      <button id="lb" class="primary">登录</button>
-      <div id="le" class="err"></div>
-    </div>`;
-  $('lb').onclick = doLogin;
-  $('lp').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-  $('lu').focus();
+    <form class="login" id="login-form">
+      <h1>登录</h1>
+      <input name="username" type="text" placeholder="用户名" aria-label="用户名" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <input name="password" type="password" placeholder="密码" aria-label="密码" autocomplete="current-password" required>
+      <button class="primary">登录</button>
+      ${passkeysWork() ? '<div class="or">或</div><button type="button" id="l-passkey">🔑 使用 Passkey 登录</button>' : ''}
+      <div class="err" role="alert"></div>
+    </form>`;
+  wireForm('login-form', async f => {
+    await api.login(f.username, f.password);
+    await signedIn();
+  });
+  const pk = $('l-passkey');
+  if (pk) pk.onclick = async () => {
+    const err = $('login-form').querySelector('.err');
+    err.textContent = '';
+    pk.disabled = true;
+    try { await passkeyLogin(); await signedIn(); }
+    catch (e) { err.textContent = e.message; }
+    finally { pk.disabled = false; }
+  };
+  $('login-form').elements.username.focus();
 }
-async function doLogin() {
-  $('le').textContent = '';
+
+function renderRegister(invite) {
+  document.title = '注册 · Bandai 收藏';
+  $('main').innerHTML = `
+    <form class="login" id="register-form">
+      <h1>注册</h1>
+      <input name="invite" type="${invite ? 'hidden' : 'text'}" placeholder="邀请码" aria-label="邀请码" autocomplete="off" value="${escapeAttr(invite)}" required>
+      <input name="username" type="text" placeholder="用户名" aria-label="用户名" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
+      <input name="password" type="password" placeholder="密码（至少 8 位）" aria-label="密码" autocomplete="new-password" required>
+      <input name="repeat" type="password" placeholder="再次输入密码" aria-label="再次输入密码" autocomplete="new-password" required>
+      <button class="primary">注册</button>
+      <div class="err" role="alert"></div>
+    </form>`;
+  wireForm('register-form', async f => {
+    checkNewPassword(f);
+    await api.register({ invite: f.invite.trim(), username: f.username, password: f.password });
+    await signedIn();
+  });
+}
+
+// ---------- passkey ----------
+// Browsers offer passkeys only on https and localhost, and never for a bare IP
+// address, so the page opened over the LAN address has none.
+const passkeysWork = () => window.isSecureContext && 'PublicKeyCredential' in window
+  && !/^[\d.]+$|:/.test(location.hostname);
+
+const fromB64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+// Asks the device. The two directions are converted by hand rather than with
+// credential.toJSON(): password-manager extensions that stand in for the
+// device return objects without it.
+async function askDevice(kind, options) {
+  const o = { ...options, challenge: fromB64(options.challenge) };
+  if (o.user) o.user = { ...o.user, id: fromB64(o.user.id) };
+  for (const k of ['excludeCredentials', 'allowCredentials']) {
+    if (o[k]) o[k] = o[k].map(c => ({ ...c, id: fromB64(c.id) }));
+  }
+  const started = Date.now();
+  let cred;
   try {
-    const u = $('lu').value.trim(), p = $('lp').value;
-    if (!u || !p) { $('le').textContent = '请填写用户名和密码'; return; }
-    const r = await api.login(u, p);
-    state.user = r.username;
-    await render();
-  } catch (e) { $('le').textContent = e.message; }
+    cred = await navigator.credentials[kind]({ publicKey: o });
+    if (!cred) throw new DOMException('', 'NotAllowedError');
+  } catch (e) {
+    const timedOut = o.timeout && Date.now() - started >= o.timeout - 1000;
+    throw new Error({
+      InvalidStateError: '这台设备上已有此账号的 Passkey',
+      SecurityError: '当前网址不支持 Passkey',
+      NotAllowedError: timedOut ? '已超时' : '已取消',
+      AbortError: '已取消',
+    }[e.name] || `Passkey 不可用: ${e.message || e.name}`);
+  }
+  const r = cred.response, response = {};
+  for (const k of ['clientDataJSON', 'attestationObject', 'authenticatorData', 'signature', 'userHandle']) {
+    if (r[k]) response[k] = toB64(r[k]);
+  }
+  if (r.getTransports) response.transports = r.getTransports();
+  return { id: cred.id, rawId: toB64(cred.rawId), type: cred.type, response, clientExtensionResults: {} };
 }
-$('logout-btn').onclick = async () => { await api.logout(); state.user = null; renderLogin(); };
+
+async function passkeyLogin() {
+  const { id, options } = await api.fetch('/api/auth/passkey/begin', { method: 'POST' });
+  const cred = await askDevice('get', options);
+  await api.fetch(`/api/auth/passkey/finish?id=${encodeURIComponent(id)}`, { method: 'POST', body: cred });
+}
+
+async function passkeyAdd(label) {
+  const { id, options } = await api.fetch('/api/account/passkeys/begin', { method: 'POST' });
+  const cred = await askDevice('create', options);
+  await api.fetch('/api/account/passkeys/finish?' + new URLSearchParams({ id, label }), { method: 'POST', body: cred });
+}
 
 // ---------- theme ----------
 function updateThemeBtn() {
@@ -266,8 +403,7 @@ function heroHTML({ total, owned, onWay, wish, spent }) {
 
 async function renderLanding() {
   document.title = 'Bandai 收藏';
-  document.documentElement.style.setProperty('--primary', '#e8467a');
-  const items = await api.listItems({ marked: 1 });   // everything owned or wanted
+  const items = state.user ? await api.listItems({ marked: 1 }) : [];   // everything owned or wanted
   state.items = items;
   state.col = null;
 
@@ -293,8 +429,8 @@ async function renderLanding() {
       <a href="#/${c.slug}" class="series-card" style="--accent:${c.color}">
         <div class="code">${c.code}</div>
         <div class="tagline">${escapeHtml(c.name)}${c.tagline ? ' · ' + escapeHtml(c.tagline) : ''}</div>
-        <div class="row"><span>共 <b>${tot}</b></span><span>已收 <b>${own}</b></span>${st.ordered ? `<span>未到货 <b>${st.ordered}</b></span>` : ''}${st.wishlist ? `<span>想要 <b>${st.wishlist}</b></span>` : ''}</div>
-        <div class="progress"><div class="bar" style="width:${pct}%"></div></div>
+        <div class="row"><span>共 <b>${tot}</b></span>${state.user ? `<span>已收 <b>${own}</b></span>` : ''}${st.ordered ? `<span>未到货 <b>${st.ordered}</b></span>` : ''}${st.wishlist ? `<span>想要 <b>${st.wishlist}</b></span>` : ''}</div>
+        ${state.user ? `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>` : ''}
       </a>`;
     }).join('');
     return `<div class="family"><h2 class="family-title">${escapeHtml(g.family || '其他')}</h2><div class="series-grid">${cards}</div></div>`;
@@ -314,10 +450,8 @@ async function renderLanding() {
     </div>` : '';
 
   $('main').innerHTML = `<div class="landing dash">
-    <h1>我的收藏库</h1>
-    <!-- column count is set from the tile count: the 未到货 tile only appears
-         when something is on its way, and auto-fit would wrap it to 4+1. -->
-    ${heroHTML({ total, owned: owned.length, onWay: onWay.length, wish: wish.length, spent })}
+    <h1>${state.user ? '我的收藏库' : '商品目录'}</h1>
+    ${state.user ? heroHTML({ total, owned: owned.length, onWay: onWay.length, wish: wish.length, spent }) : ''}
     ${upcomingHTML}
     ${sections}
   </div>`;
@@ -369,7 +503,7 @@ async function renderMine() {
       <div class="stat"><div class="n">${wish.length}</div><div class="l">想要</div></div>
       <div class="stat"><div class="n">¥${spent.toLocaleString()}</div><div class="l">估算投入</div></div>
     </div>
-    ${items.length ? sections : '<div class="empty">还没有标记任何收藏。进入某个系列，点卡片设置状态吧。</div>'}
+    ${items.length ? sections : '<div class="empty">暂无收藏</div>'}
   </div>`;
   $('main').querySelectorAll('.card').forEach(el => { el.onclick = () => openView(el.dataset.id); });
 }
@@ -400,7 +534,7 @@ function fmtSize(bytes) {
 }
 
 function backupListHTML(list) {
-  if (!list || !list.length) return '<span class="set-label"><small>还没有备份</small></span>';
+  if (!list || !list.length) return '<span class="set-label"><small>暂无备份</small></span>';
   return `<div class="bk-items">${list.map(b => `
     <a class="bk-item" href="/api/backups/${encodeURIComponent(b.name)}" download>
       <span class="bk-when">${fmtTime(b.taken)}</span>
@@ -415,9 +549,140 @@ function intervalSelect(id, cur) {
     `<option value="${i.v}" ${i.v === (known ? cur : '') ? 'selected' : ''}>${i.l}</option>`).join('')}</select>`;
 }
 
+// ---------- 账号 ----------
+function accountHTML() {
+  return `
+    <div class="set-card">
+      <div class="set-title">账号</div>
+      <div class="set-row">
+        <div class="set-label"><b>用户名</b></div>
+        <span>${escapeHtml(state.user)}</span>
+      </div>
+      <div class="set-row">
+        <div class="set-label"><b>密码</b></div>
+        <span class="set-state" id="pw-state"></span>
+        <button id="pw-open">修改</button>
+      </div>
+      <form class="set-form" id="pw-form" hidden>
+        <input name="username" type="text" autocomplete="username" value="${escapeAttr(state.user)}" hidden>
+        <input name="current" class="set-text" type="password" placeholder="当前密码" aria-label="当前密码" autocomplete="current-password" required>
+        <input name="password" class="set-text" type="password" placeholder="新密码（至少 8 位）" aria-label="新密码" autocomplete="new-password" required>
+        <input name="repeat" class="set-text" type="password" placeholder="再次输入新密码" aria-label="再次输入新密码" autocomplete="new-password" required>
+        <div class="set-actions"><span class="err" role="alert"></span><button class="primary">保存</button></div>
+      </form>
+    </div>
+
+    <div class="set-card">
+      <div class="set-title">Passkey</div>
+      <div id="pk-list"></div>
+      ${passkeysWork() ? `<form class="set-actions" id="pk-form">
+        <input id="pk-label" class="set-text" type="text" maxlength="40" placeholder="如：Mac Touch ID / iPhone" aria-label="名称" autocomplete="off">
+        <button id="pk-add">＋ 添加 Passkey</button>
+      </form>` : '<div class="set-row"><div class="set-label"><small>当前网址不支持 Passkey</small></div></div>'}
+      <div class="set-state set-line" id="pk-state" role="status"></div>
+    </div>
+    ${state.admin ? `
+    <div class="set-card">
+      <div class="set-title">邀请</div>
+      <div id="inv-list"></div>
+      <div class="set-actions">
+        <span class="set-state" id="inv-state" role="status"></span>
+        <button id="inv-new">生成邀请链接</button>
+      </div>
+    </div>` : ''}`;
+}
+
+function wireAccount() {
+  $('pw-open').onclick = () => {
+    $('pw-form').hidden = !$('pw-form').hidden;
+    $('pw-state').textContent = '';
+    if (!$('pw-form').hidden) $('pw-form').elements.current.focus();
+  };
+  wireForm('pw-form', async f => {
+    checkNewPassword(f);
+    await api.changePassword(f.current, f.password);
+    $('pw-form').reset();
+    $('pw-form').hidden = true;
+    $('pw-state').textContent = '已保存 ✓';
+    $('pw-state').className = 'set-state ok';
+  });
+
+  const say = (id, text, cls = '') => { const el = $(id); if (el) { el.textContent = text; el.classList.remove('ok', 'err'); if (cls) el.classList.add(cls); } };
+
+  const paintPasskeys = async () => {
+    const list = await api.passkeys();
+    if (!$('pk-list')) return;
+    $('pk-list').innerHTML = list.map(k => `
+      <div class="set-row">
+        <div class="set-label"><b>${escapeHtml(k.label)}</b>
+          <small class="set-when">添加于 ${fmtTime(k.createdAt)} · 上次使用 ${fmtTime(k.lastUsedAt)}</small></div>
+        <button class="ghost-sm" data-id="${escapeAttr(k.id)}">删除</button>
+      </div>`).join('') || '<div class="set-row"><div class="set-label"><small>暂无 Passkey</small></div></div>';
+    $('pk-list').querySelectorAll('button').forEach(b => {
+      b.onclick = async () => {
+        if (!confirm('确认删除这个 Passkey？')) return;
+        try { await api.delPasskey(b.dataset.id); say('pk-state', ''); await paintPasskeys(); }
+        catch (e) { say('pk-state', '失败: ' + e.message, 'err'); }
+      };
+    });
+  };
+  paintPasskeys().catch(e => say('pk-state', '读取失败: ' + e.message, 'err'));
+  if ($('pk-form')) $('pk-form').onsubmit = async e => {
+    e.preventDefault();
+    $('pk-add').disabled = true;
+    say('pk-state', '');
+    try {
+      await passkeyAdd($('pk-label').value.trim());
+      $('pk-label').value = '';
+      say('pk-state', '已添加 ✓', 'ok');
+      await paintPasskeys();
+    } catch (e2) { say('pk-state', e2.message, 'err'); }
+    finally { if ($('pk-add')) $('pk-add').disabled = false; }
+  };
+
+  if (!$('inv-list')) return;
+  const paintInvites = async () => {
+    const list = await api.invites();
+    if (!$('inv-list')) return;
+    $('inv-list').innerHTML = list.map(v => v.usedBy
+      ? `<div class="set-row"><div class="set-label"><b>${escapeHtml(v.usedBy)}</b><small class="set-when">注册于 ${fmtTime(v.usedAt)}</small></div></div>`
+      : `<div class="set-row inv">
+          <input class="set-text" readonly aria-label="邀请链接" value="${escapeAttr(`${location.origin}/#/register?invite=${v.code}`)}">
+          <button class="ghost-sm" data-act="copy">复制</button>
+          <button class="ghost-sm" data-act="del" data-code="${escapeAttr(v.code)}">删除</button>
+        </div>`).join('') || '<div class="set-row"><div class="set-label"><small>暂无邀请</small></div></div>';
+    $('inv-list').querySelectorAll('.inv').forEach(row => {
+      const input = row.querySelector('input');
+      row.querySelector('[data-act=copy]').onclick = async () => {
+        input.select();
+        // The clipboard API exists only on https; over the LAN address the
+        // older call still works on the selection just made.
+        try { await navigator.clipboard.writeText(input.value); } catch { document.execCommand('copy'); }
+        say('inv-state', '已复制 ✓', 'ok');
+      };
+      const del = row.querySelector('[data-act=del]');
+      del.onclick = async () => {
+        try { await api.delInvite(del.dataset.code); say('inv-state', ''); await paintInvites(); }
+        catch (e) { say('inv-state', '失败: ' + e.message, 'err'); }
+      };
+    });
+  };
+  paintInvites().catch(e => say('inv-state', '读取失败: ' + e.message, 'err'));
+  $('inv-new').onclick = async () => {
+    try { await api.createInvite(); say('inv-state', ''); await paintInvites(); }
+    catch (e) { say('inv-state', '失败: ' + e.message, 'err'); }
+  };
+}
+
 async function renderSettings() {
   document.title = '设置 · Bandai 收藏';
   state.col = null;
+  const account = state.noAuth ? '' : accountHTML();
+  if (!state.admin) {
+    $('main').innerHTML = `<div class="landing settings"><h1>设置</h1>${account}</div>`;
+    wireAccount();
+    return;
+  }
   let cfg, backups = [];
   try {
     [cfg, backups] = await Promise.all([api.settings(), api.backups().catch(() => [])]);
@@ -433,7 +698,7 @@ async function renderSettings() {
 
   $('main').innerHTML = `<div class="landing settings">
     <h1>设置</h1>
-
+    ${account}
     <div class="set-card">
       <div class="set-title">自动更新</div>
       <div class="set-row">
@@ -509,7 +774,9 @@ async function renderSettings() {
     </div>
   </div>`;
 
-  // One save for the page, because one save is what actually happens: the API
+  if (account) wireAccount();
+
+  // One save for these cards, because one save is what actually happens: the API
   // writes every field, so two buttons would only look like they wrote
   // different halves.
   const collect = () => ({
@@ -601,6 +868,7 @@ async function loadCollection(code) {
   state.cats = cats;
   state.franchises = frs;
   if (state.filter.category !== 'all' && !cats.includes(state.filter.category)) state.filter.category = 'all';
+  if (!state.user) state.filter.status = 'all';
   renderCollectionPage();
 }
 
@@ -628,7 +896,7 @@ function renderCollectionPage() {
         ${statRowHTML(
           `<h1>${escapeHtml(col.code)}</h1><div class="hs-l">${escapeHtml(col.name)}${col.tagline ? ' · ' + escapeHtml(col.tagline) : ''}</div>`,
           [
-            { n: `<span id="owned-count">${owned}</span>`, cls: 'own', label: '已收集' },
+            state.user ? { n: `<span id="owned-count">${owned}</span>`, cls: 'own', label: '已收集' } : null,
             counts.ordered ? { n: counts.ordered, cls: 'way', label: '未到货' } : null,
             counts.wishlist ? { n: counts.wishlist, cls: 'want', label: '想要' } : null,
             { n: counts.all, cls: 'all', label: '收录' },
@@ -638,9 +906,9 @@ function renderCollectionPage() {
              <button data-v="grid" class="${state.view === 'grid' ? 'active' : ''}" aria-label="网格视图">▦</button>
              <button data-v="list" class="${state.view === 'list' ? 'active' : ''}" aria-label="列表视图">☰</button>
            </div>`)}
-        ${progressHTML(
+        ${state.user ? progressHTML(
           [{ n: owned, cls: 'own', pct: counts.all ? 100 * owned / counts.all : 0 }],
-          `${counts.all ? (100 * owned / counts.all).toFixed(1) : '0.0'}% 已收集`)}
+          `${counts.all ? (100 * owned / counts.all).toFixed(1) : '0.0'}% 已收集`) : ''}
       </div>
       <div class="filterbar${state.filterOpen ? ' open' : ''}">
         <div class="search-wrap">
@@ -656,9 +924,9 @@ function renderCollectionPage() {
             ${state.franchises.map(fr => `<option value="${escapeAttr(fr)}"${state.filter.franchise === fr ? ' selected' : ''}>${escapeHtml(fr)}</option>`).join('')}
           </select>
         </div><span class="setdiv"></span>` : ''}
-        <div class="chipset" id="status-chips"><span class="setlbl">状态</span>
+        ${state.user ? `<div class="chipset" id="status-chips"><span class="setlbl">状态</span>
           ${statusSet(col.type).map(s => `<span class="pill ${state.filter.status === s.key ? 'active' : ''}" data-status="${s.key}">${s.label}<span class="count">${counts[s.key] ?? 0}</span></span>`).join('')}
-        </div>
+        </div>` : ''}
       </div>
       <div class="filter-summary" id="filter-summary" hidden>
         <span id="filter-count"></span>
@@ -858,7 +1126,7 @@ function wireToolbar() {
       applyFilter();
     };
   });
-  $('status-chips').querySelectorAll('.pill').forEach(el => {
+  document.querySelectorAll('#status-chips .pill').forEach(el => {
     el.onclick = () => {
       state.filter.status = (state.filter.status === el.dataset.status) ? 'all' : el.dataset.status;
       refreshChipActive();
@@ -1066,7 +1334,7 @@ function rowHTML(m, type, today) {
         <div class="ri-name">${escapeHtml(m.name || m.nameZh || '(未命名)')}</div>
         <div class="ri-sub">${m.category ? escapeHtml(m.category) : ''}${rd ? `<span class="${upcoming ? 'upcoming' : ''}">${escapeHtml(rd)}${upcoming ? ' 未发售' : ''}</span>` : ''}${m.isNew ? '<span class="badge new">新商品</span>' : ''}</div>
       </div>
-      ${m.status !== 'none' ? `<span class="badge s-${m.status}">${statusLabel(m.status, type)}</span>` : '<span class="badge s-none">未拥有</span>'}
+      ${m.status !== 'none' ? `<span class="badge s-${m.status}">${statusLabel(m.status, type)}</span>` : state.user ? '<span class="badge s-none">未拥有</span>' : ''}
       <div class="ri-price">${fmtPrice(m.price) || ''}</div>
     </div>`;
 }
@@ -1111,7 +1379,8 @@ function openView(id) {
   const a = $('v-official');
   if (url) { a.href = url; a.hidden = false; } else a.hidden = true;
 
-  renderViewStatus(m, type);
+  for (const el of ['v-status-wrap', 'v-myphotos', 'v-actions']) $(el).hidden = !state.user;
+  if (state.user) renderViewStatus(m, type);
 
   const nw = $('v-notes-wrap');
   if (m.notes) { $('v-notes').textContent = m.notes; nw.hidden = false; } else nw.hidden = true;
@@ -1178,7 +1447,7 @@ async function loadGallery(id, cover) {
 // ---------- 我的照片 ----------
 function renderMyPhotos(id) {
   const box = $('v-myphotos');
-  if (!box) return;
+  if (!state.user) { box.innerHTML = ''; return; }
   box.innerHTML = `
     <div class="view-section-label">我的照片 ${myPhotos.length ? `<span class="mp-count">${myPhotos.length}</span>` : ''}</div>
     <div class="mp-list">
@@ -1258,7 +1527,7 @@ function renderViewStatus(m, type) {
       m.status = el.dataset.k;
       renderViewStatus(m, type);
       try {
-        await api.saveItem({ ...m });            // PUT — backend keeps official fields locked
+        await api.saveItem(m.id, { status: m.status });
         // Incrementally update the page behind the modal instead of a full rebuild.
         if (state.col && currentRoute().name === 'collection' && state.col.code === m.series) {
           refreshCard(m);
@@ -1309,10 +1578,6 @@ function officialUrl(item) {
   return '';
 }
 
-function fillSeriesSelect(selected) {
-  $('f-series').innerHTML = state.collections.map(c =>
-    `<option value="${escapeAttr(c.code)}" ${c.code === selected ? 'selected' : ''}>${escapeHtml(c.code)}</option>`).join('');
-}
 function fillStatusSelect(type, selected) {
   const labels = STATUS_OPT_LABELS[type] || STATUS_OPT_LABELS.kit;
   const keys = statusSet(type).filter(s => s.key !== 'all').map(s => s.key);
@@ -1325,73 +1590,47 @@ function openEdit(id) {
   state.editingId = id;
   $('modal-title').textContent = '编辑';
   fillForm(m);
-  $('modal-delete').style.display = '';
+  $('modal-delete').hidden = !state.admin;   // removes it from everyone's catalogue
   $('modal-bg').hidden = false;
 }
 function fillForm(m) {
   $('f-name').value = m.name || '';
   $('f-nameZh').value = m.nameZh || '';
-  const seriesCode = m.series || (state.col && state.col.code);
-  fillSeriesSelect(seriesCode);
-  fillStatusSelect(colType(seriesCode), m.status || 'none');
-  const url = officialUrl({ ...m, series: seriesCode });
+  $('f-series').value = m.series;
+  fillStatusSelect(colType(m.series), m.status || 'none');
+  const url = officialUrl(m);
   const link = $('f-official');
   if (url) { link.href = url; link.hidden = false; } else link.hidden = true;
   $('f-category').value = m.category || '';
-
-  // Lock official (scraped) fields — only the user's own fields stay editable.
-  const locked = /^(01_\d+|tw-\d+)$/.test(m.id || '');
-  $('f-lock-note').hidden = !locked;
-  $('f-name').readOnly = locked;
-  $('f-price').readOnly = locked;
-  $('f-release').readOnly = locked;
-  $('f-category').readOnly = locked;
-  $('f-series').disabled = locked;
   $('f-release').value = m.releaseDate || '';
   $('f-price').value = m.price || '';
   $('f-photo').value = m.photoUrl || '';
   $('f-notes').value = m.notes || '';
   updatePhotoPreview();
-  $('cats').innerHTML = (state.cats || []).map(c => `<option value="${escapeAttr(c)}">`).join('');
 }
 function closeModal() { $('modal-bg').hidden = true; state.editingId = null; }
 async function saveModal() {
-  const payload = {
-    id: state.editingId || newID(),
-    name: $('f-name').value.trim(),
-    nameZh: $('f-nameZh').value.trim(),
-    series: $('f-series').value,
-    category: $('f-category').value.trim(),
-    status: $('f-status').value,
-    releaseDate: $('f-release').value.trim(),
-    price: $('f-price').value.trim(),
-    photoUrl: $('f-photo').value.trim(),
-    notes: $('f-notes').value.trim(),
-  };
-  if (!payload.name && !payload.nameZh) { alert('请至少填写一个名称'); return; }
   showSave('保存中...', '#7a7074');
   try {
-    await api.saveItem(payload);
-    showSave('已保存 ✓', '#047857');
-    closeModal();
-    // If item moved to another collection, just reload current.
-    [state.stats] = [await api.stats()];
-    renderNav();
-    await loadCollection(state.col.code);
-  } catch (e) { showSave('保存失败: ' + e.message, '#b91c1c'); }
+    await api.saveItem(state.editingId, {
+      status: $('f-status').value,
+      nameZh: $('f-nameZh').value.trim(),
+      notes: $('f-notes').value.trim(),
+      photoUrl: $('f-photo').value.trim(),
+    });
+  } catch (e) { alert('保存失败: ' + e.message); return; }
+  closeModal();
+  await render();
+  showSave('已保存 ✓', '#047857');
 }
 async function deleteModal() {
   if (!state.editingId) return;
   if (!confirm('确认删除？')) return;
-  try {
-    await api.deleteItem(state.editingId);
-    closeModal();
-    state.stats = await api.stats();
-    renderNav();
-    await loadCollection(state.col.code);
-  } catch (e) { alert(e.message); }
+  try { await api.deleteItem(state.editingId); }
+  catch (e) { alert(e.message); return; }
+  closeModal();
+  await render();
 }
-function newID() { return 'user-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6); }
 function updatePhotoPreview() {
   const url = $('f-photo').value.trim();
   const img = $('f-photo-preview');
@@ -1401,7 +1640,6 @@ function updatePhotoPreview() {
 $('modal-cancel').onclick = closeModal;
 $('modal-save').onclick = saveModal;
 $('modal-delete').onclick = deleteModal;
-$('f-series').onchange = () => fillStatusSelect(colType($('f-series').value), $('f-status').value);
 $('f-photo').oninput = updatePhotoPreview;
 $('f-photo-clear').onclick = () => { $('f-photo').value = ''; updatePhotoPreview(); };
 $('f-photo-drop').onclick = () => $('f-photo-file').click();

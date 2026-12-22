@@ -1,20 +1,15 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
-	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rei/bandai30/internal/auth"
 	"github.com/rei/bandai30/internal/store"
 )
-
-// catalogIDRE matches IDs created by a scraper (bandai-hobby "01_1234",
-// tamashii "tw-1234"). User-added items use a "user-…" id and stay fully editable.
-var catalogIDRE = regexp.MustCompile(`^(01_\d+|tw-\d+)$`)
-
-func isCatalogItem(id string) bool { return catalogIDRE.MatchString(id) }
 
 // newItemWindow is how long an item counts as newly added.
 const newItemWindow = 7 * 24 * time.Hour
@@ -23,7 +18,9 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
+	me := auth.CurrentUser(r)
 	f := store.ItemFilter{
+		User:      me,
 		Series:    q.Get("series"),
 		Category:  q.Get("category"),
 		Franchise: q.Get("franchise"),
@@ -41,10 +38,10 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []store.Item{}
 	}
-	// Which of these the owner has photographed themselves. One grouped count
+	// Which of these the account has photographed themselves. One grouped count
 	// query for the whole page beats a join that would drag the photo rows
 	// along, and the list only needs the number.
-	counts, err := s.Store.UserPhotoCounts(ctxOf(r))
+	counts, err := s.Store.UserPhotoCounts(ctxOf(r), me)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -68,8 +65,8 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	it, err := s.Store.GetItem(ctxOf(r), id)
+	id, me := r.PathValue("id"), auth.CurrentUser(r)
+	it, err := s.Store.GetItemFor(ctxOf(r), me, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -85,7 +82,7 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	mine, err := s.Store.UserPhotos(ctxOf(r), id)
+	mine, err := s.Store.UserPhotos(ctxOf(r), me, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -107,43 +104,81 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request) {
 	writeErr(w, http.StatusForbidden, "manual item creation is disabled; items come from official scraping")
 }
 
+var statuses = map[string]bool{
+	"none": true, "wishlist": true, "ordered": true, "sealed": true, "wip": true, "done": true,
+}
+
+// updateItem changes what the account recorded about an item. The official
+// fields are not among the things it reads, so nothing sent here can alter
+// the catalogue; a field that is absent keeps its value.
 func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	existing, err := s.Store.GetItem(ctxOf(r), id)
+	id, me := r.PathValue("id"), auth.CurrentUser(r)
+	official, err := s.Store.GetItem(ctxOf(r), id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if existing == nil {
+	if official == nil {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	var patch store.Item
-	if err := readJSON(r, &patch); err != nil {
+	var in struct {
+		Status   *string `json:"status"`
+		NameZh   *string `json:"nameZh"`
+		Notes    *string `json:"notes"`
+		PhotoURL *string `json:"photoUrl"`
+	}
+	// Not readJSON: a page still open from before an update may send the whole
+	// item back, and refusing it for the fields ignored here helps nobody.
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	patch.ID = id
-	patch.CreatedAt = existing.CreatedAt
-	if patch.Series == "" {
-		patch.Series = existing.Series
+	if in.Status != nil && !statuses[*in.Status] {
+		writeErr(w, http.StatusBadRequest, "unknown status: "+*in.Status)
+		return
 	}
-	// Catalog items (scraped from an official site) have locked fields — the
-	// name/price/release/category/series come from the source of truth and can't
-	// be edited. Only the user's own fields (status, nameZh, notes, photo) apply.
-	if isCatalogItem(id) {
-		patch.Name = existing.Name
-		patch.Price = existing.Price
-		patch.ReleaseDate = existing.ReleaseDate
-		patch.Category = existing.Category
-		patch.Series = existing.Series
+	if in.PhotoURL != nil {
+		cover := strings.TrimSpace(*in.PhotoURL)
+		if cover == official.PhotoURL {
+			// Not a choice of theirs. Recording it as one would freeze it, and
+			// miss the real photo that later replaces a placeholder.
+			cover = ""
+		}
+		if !s.coverAllowed(r, cover) {
+			writeErr(w, http.StatusBadRequest, "photoUrl must be your own upload or an http(s) address")
+			return
+		}
+		in.PhotoURL = &cover
 	}
-	if err := s.Store.UpsertItem(ctxOf(r), &patch); err != nil {
+	if err := s.Store.PatchUserItem(ctxOf(r), me, id, store.UserPatch(in)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.Store.Audit(ctxOf(r), auth.CurrentUser(r), "update", id, patch.Status)
-	writeJSON(w, http.StatusOK, &patch)
+	it, err := s.Store.GetItemFor(ctxOf(r), me, id)
+	if err != nil || it == nil {
+		writeErr(w, http.StatusInternalServerError, "reload after saving failed")
+		return
+	}
+	s.Store.Audit(ctxOf(r), me, "update", id, it.Status)
+	writeJSON(w, http.StatusOK, it)
+}
+
+func (s *Server) coverAllowed(r *http.Request, u string) bool {
+	if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") || store.CatalogPhoto(u) {
+		return true
+	}
+	return s.ownsUpload(r, u)
+}
+
+// ownsUpload reports whether u is a file this account uploaded.
+func (s *Server) ownsUpload(r *http.Request, u string) bool {
+	name, ok := strings.CutPrefix(u, "/photos/")
+	if !ok || !strings.HasPrefix(name, store.UploadPrefix) {
+		return false
+	}
+	owner, err := s.Store.UploadOwner(ctxOf(r), name)
+	return err == nil && owner != "" && owner == auth.CurrentUser(r)
 }
 
 func (s *Server) deleteItem(w http.ResponseWriter, r *http.Request) {
@@ -169,7 +204,7 @@ func (s *Server) listCollections(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) statsHandler(w http.ResponseWriter, r *http.Request) {
-	counts, err := s.Store.SeriesCounts(ctxOf(r))
+	counts, err := s.Store.SeriesCounts(ctxOf(r), auth.CurrentUser(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
