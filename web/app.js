@@ -506,6 +506,7 @@ async function renderMine() {
     ${items.length ? sections : '<div class="empty">暂无收藏</div>'}
   </div>`;
   $('main').querySelectorAll('.card').forEach(el => { el.onclick = () => openView(el.dataset.id); });
+  mountImages($('main'));   // cardHTML only sets data-src
 }
 
 // ---------- 设置 ----------
