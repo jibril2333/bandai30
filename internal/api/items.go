@@ -58,6 +58,7 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]listItem, len(items))
 	for i, it := range items {
+		it.PhotoURL = s.versioned(it.PhotoURL)
 		from, ok := since[it.Series]
 		out[i] = listItem{Item: it, MyPhotos: counts[it.ID], IsNew: ok && it.CreatedAt > from}
 	}
@@ -89,6 +90,10 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 	}
 	if mine == nil {
 		mine = []store.UserPhoto{}
+	}
+	it.PhotoURL = s.versioned(it.PhotoURL)
+	for i, u := range photos {
+		photos[i] = s.versioned(u)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		*store.Item
@@ -140,7 +145,7 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.PhotoURL != nil {
 		cover := strings.TrimSpace(*in.PhotoURL)
-		if cover == official.PhotoURL {
+		if unversioned(cover) == unversioned(official.PhotoURL) {
 			// Not a choice of theirs. Recording it as one would freeze it, and
 			// miss the real photo that later replaces a placeholder.
 			cover = ""
@@ -161,7 +166,13 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Store.Audit(ctxOf(r), me, "update", id, it.Status)
+	it.PhotoURL = s.versioned(it.PhotoURL)
 	writeJSON(w, http.StatusOK, it)
+}
+
+func unversioned(url string) string {
+	base, _, _ := strings.Cut(url, "?")
+	return base
 }
 
 func (s *Server) coverAllowed(r *http.Request, u string) bool {

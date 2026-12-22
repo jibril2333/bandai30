@@ -34,6 +34,8 @@ const (
 // once, and without this each would decode the same original in parallel.
 var thumbLocks sync.Map
 
+var errSmall = errors.New("nothing to downscale")
+
 func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !s.photoAllowed(w, r, name) {
@@ -51,11 +53,16 @@ func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request) {
 	if di, err := os.Stat(dst); err != nil || di.ModTime().Before(si.ModTime()) {
 		if err := s.makeThumb(src, dst); err != nil {
 			// A cover we cannot shrink is still a cover. Serving the original
-			// is slower than a thumbnail and better than a broken image.
+			// is slower than a thumbnail and better than a broken image. It may
+			// be kept only if it is small enough to be its own thumbnail.
+			if errors.Is(err, errSmall) {
+				allowCaching(w, r, name, si)
+			}
 			http.ServeFile(w, r, src)
 			return
 		}
 	}
+	allowCaching(w, r, name, si)
 	http.ServeFile(w, r, dst)
 }
 
@@ -84,7 +91,7 @@ func (s *Server) makeThumb(src, dst string) error {
 	}
 	small := downscale(img, thumbMax)
 	if small == nil {
-		return errors.New("nothing to downscale")
+		return errSmall
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err

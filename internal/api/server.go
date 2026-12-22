@@ -9,7 +9,9 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -204,14 +206,44 @@ func (s *Server) servePhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(s.PhotosDir, name)
-	// A photo's URL never changes but its CONTENT does: a placeholder cover is
-	// replaced in place once Bandai publishes the real shot. With no
-	// Cache-Control the browser applies heuristic freshness and keeps serving
-	// the old bytes without ever asking — the logo appeared to survive a
-	// refresh that had in fact already fixed it. "no-cache" (set by
-	// photoAllowed) still allows caching, it just forces revalidation, so the
-	// usual answer is a 304.
+	fi, err := os.Stat(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	allowCaching(w, r, name, fi)
 	http.ServeFile(w, r, path)
+}
+
+// A catalogue photo keeps its name when its contents change: a placeholder
+// cover is replaced in place once Bandai publishes the real shot. So the URLs
+// the API hands out carry the version of the file behind them, and a request
+// for the current version may be kept for good, by the browser and by a CDN in
+// front. Any other request has to be revalidated ("no-cache", set by
+// photoAllowed), or the old picture would outlive its replacement.
+func allowCaching(w http.ResponseWriter, r *http.Request, name string, fi os.FileInfo) {
+	if !strings.HasPrefix(name, store.UploadPrefix) && r.URL.Query().Get("v") == photoVersion(fi) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+}
+
+func photoVersion(fi os.FileInfo) string {
+	return strconv.FormatInt(fi.ModTime().UnixMilli(), 36)
+}
+
+// versioned returns a catalogue photo's URL with the version of its file.
+// Uploads and pictures hosted elsewhere are returned as they are.
+func (s *Server) versioned(url string) string {
+	base, _, _ := strings.Cut(url, "?")
+	name := strings.TrimPrefix(base, "/photos/")
+	if name == "" || !store.CatalogPhoto(url) || strings.ContainsAny(name, `/\`) {
+		return url
+	}
+	fi, err := os.Stat(filepath.Join(s.PhotosDir, name))
+	if err != nil {
+		return base
+	}
+	return base + "?v=" + photoVersion(fi)
 }
 
 // --- helpers ---

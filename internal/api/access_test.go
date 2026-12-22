@@ -24,6 +24,8 @@ type site struct {
 	t  *testing.T
 	h  http.Handler
 	st *store.Store
+
+	photos string // the directory behind /photos/
 }
 
 // newSite is a server with one item, an administrator "rei" and an ordinary
@@ -61,7 +63,7 @@ func newSite(t *testing.T, noAuth *store.User) *site {
 	}
 	s := &Server{Store: st, Scraper: scrape.New(st, photos), PhotosDir: photos, NoAuth: noAuth,
 		BaseCtx: ctx, WebFS: fstest.MapFS{"index.html": {Data: []byte("<html>")}}}
-	return &site{t, s.Handler(), st}
+	return &site{t: t, h: s.Handler(), st: st, photos: photos}
 }
 
 func (s *site) do(cookie, method, path, body string) *httptest.ResponseRecorder {
@@ -195,10 +197,10 @@ func TestMarksArePrivate(t *testing.T) {
 
 	// A cover sent back unchanged is not a choice: it must go on following the
 	// catalogue.
-	if err := s.st.SetPhotoURL(context.Background(), "01_1", "/photos/01_1.jpg?v=2"); err != nil {
+	if err := s.st.SetPhotoURL(context.Background(), "01_1", "/photos/01_1_1.jpg?v=2"); err != nil {
 		t.Fatal(err)
 	}
-	if it := get(rei); it.PhotoURL != "/photos/01_1.jpg?v=2" {
+	if it := get(rei); it.PhotoURL != "/photos/01_1_1.jpg" {
 		t.Errorf("cover stuck at %q", it.PhotoURL)
 	}
 	if w := s.do(rei, "PUT", "/api/items/01_1", `{"status":"lost"}`); w.Code != 400 {
