@@ -68,5 +68,4 @@ services:
       homepage.name: "Bandai 收藏"
       homepage.icon: "mdi-robot-industrial"
       homepage.href: "http://localhost:3010"
-      homepage.description: "万代 30MS/30MM 模型收藏管理"
       homepage.showStats: "true"

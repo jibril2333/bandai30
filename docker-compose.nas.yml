@@ -76,7 +76,6 @@ services:
       # is followed by a browser on some other machine. Set BANDAI30_LAN_HOST
       # to your own NAS — the default is only a placeholder.
       homepage.href: "http://${BANDAI30_LAN_HOST:-nas.local}:${BANDAI30_PORT:-3010}"
-      homepage.description: "万代 30MS/30MM 模型收藏管理"
       homepage.showStats: "true"
 
   # Takes a new build without anything reaching into the NAS from outside.
