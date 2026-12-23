@@ -64,16 +64,47 @@ const bySlug = slug => state.collections.find(c => c.slug === slug);
 // ---------- API ----------
 // Answers this tab already has, by path. Moving between pages draws from them
 // at once and checks with the server afterwards (see revalidate), so a tap does
-// not wait for the network. Any write empties them.
+// not wait for the network. A write drops the ones it can have changed.
 const seen = new Map();
+const pending = new Map();   // requests under way, so that nothing is asked for twice
 let seenGen = 0;
-function forget() { seen.clear(); seenGen++; }
+function forget() { seen.clear(); pending.clear(); seenGen++; }
+
+// After an edit of one item: the lists it is in, and the account's own, which it
+// may have joined.
+function forgetItem(id) {
+  for (const [path, data] of seen)
+    if (path === '/api/items?marked=1' || (Array.isArray(data) && data.some(m => m && m.id === id))) seen.delete(path);
+  pending.clear();
+  seenGen++;
+}
+
 async function load(path) {
   if (seen.has(path)) return seen.get(path);
+  if (pending.has(path)) return pending.get(path);
   const gen = seenGen;
-  const data = await api.fetch(path);
-  if (gen === seenGen) seen.set(path, data);   // not if a write overtook it
-  return data;
+  const request = api.fetch(path).then(data => {
+    if (gen === seenGen) seen.set(path, data);   // not if a write overtook it
+    return data;
+  }).finally(() => { if (pending.get(path) === request) pending.delete(path); });
+  pending.set(path, request);
+  return request;
+}
+
+// Fetch what the other pages draw from, so that the first visit to one does not
+// wait either. A request now and then takes seconds to get through to the
+// server; here nobody is waiting for it. All of it is about 130 KB compressed.
+// The collection on screen is left out: it is refetched once it has been left.
+let warmTimer = 0;
+function warmSoon() {
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(warm, 300);
+}
+function warm() {
+  if (!state.ready || (navigator.connection && navigator.connection.saveData)) return;
+  const here = state.route && state.route.code;
+  const pages = [{ name: 'landing' }, ...state.collections.filter(c => c.code !== here).map(c => ({ name: 'collection', code: c.code }))];
+  for (const path of pages.flatMap(routePaths)) load(path).catch(() => {});   // the visit itself asks again
 }
 
 const api = {
@@ -98,7 +129,10 @@ const api = {
       throw new Error(msg);
     }
     if (opts.method && opts.method !== 'GET') {
-      forget();
+      const item = path.match(/^\/api\/items\/([^/]+)(\/photos)?/);
+      if (item && (opts.method === 'PUT' || item[2])) forgetItem(decodeURIComponent(item[1]));
+      else forget();
+      warmSoon();
       if (path.startsWith('/api/auth/')) state.ready = false;   // someone else now, or nobody
     }
     if (r.status === 204) return null;
@@ -190,6 +224,7 @@ async function render() {
   if (seq !== drawSeq) return;
   applySession(session);
   await draw(currentRoute(), seq);
+  warmSoon();
 }
 
 // A link was followed.
@@ -201,6 +236,7 @@ async function navigate() {
   renderAccountMenu();
   renderNav();
   await draw(to, seq);
+  if (seq === drawSeq) warmSoon();
   if (from && from.name === 'mine' && to.name === 'mine') return;   // the same list, filtered
   await revalidate(to, seq, reused);
 }
@@ -214,8 +250,19 @@ function routePaths(r) {
 }
 
 async function draw(r, seq) {
-  const data = await Promise.all(routePaths(r).map(p =>
-    p.startsWith('/api/franchises') || p === '/api/items?new=1' ? load(p).catch(() => []) : load(p)));
+  // Opening a collection whose list is not here yet: show its page without the
+  // items rather than leave the previous page standing as if nothing was tapped.
+  const opening = r.name === 'collection' && !(state.route && state.route.code === r.code);
+  const waiting = opening && setTimeout(() => {
+    if (seq !== drawSeq) return;
+    state.route = r;
+    renderWaiting(byCode(r.code));
+  }, 120);
+  let data;
+  try {
+    data = await Promise.all(routePaths(r).map(p =>
+      p.startsWith('/api/franchises') || p === '/api/items?new=1' ? load(p).catch(() => []) : load(p)));
+  } finally { clearTimeout(waiting); }
   if (seq !== drawSeq) return;
   state.route = r;
   if (r.name !== 'mine') state.mineFilter = null;
@@ -979,21 +1026,10 @@ function statusCounts() {
   return c;
 }
 
-function renderCollectionPage() {
-  const col = state.col;
-  document.documentElement.style.setProperty('--primary', col.color);
-  document.title = `${col.code} · Bandai 收藏`;
-  const counts = statusCounts();
+// The head of a collection's page. counts: items by status, and all of them.
+function colHeadHTML(col, counts) {
   const owned = counts.sealed + counts.wip + counts.done;   // in hand; see isOwned
-
-  // category chip data (few categories → chips, not a dropdown)
-  const catCounts = {};
-  for (const m of state.items) catCounts[m.category] = (catCounts[m.category] || 0) + 1;
-  const catChips = [{ k: 'all', l: '全部', n: state.items.length }]
-    .concat(state.cats.map(c => ({ k: c, l: c, n: catCounts[c] || 0 })));
-  $('main').innerHTML = `
-    <div class="series-page" style="--accent:${col.color}">
-      <div class="col-head">
+  return `<div class="col-head">
         ${statRowHTML(
           `<h1>${escapeHtml(col.code)}</h1><div class="hs-l">${escapeHtml(col.name)}${col.tagline ? ' · ' + escapeHtml(col.tagline) : ''}</div>`,
           [
@@ -1010,7 +1046,42 @@ function renderCollectionPage() {
         ${state.user ? progressHTML(
           [{ n: owned, cls: 'own', pct: counts.all ? 100 * owned / counts.all : 0 }],
           `${counts.all ? (100 * owned / counts.all).toFixed(1) : '0.0'}% 已收集`) : ''}
-      </div>
+      </div>`;
+}
+
+// A collection's page while its list is on the way: the head comes from the
+// totals the tab already has, the items are blanks.
+function renderWaiting(col) {
+  document.documentElement.style.setProperty('--primary', col.color);
+  document.title = `${col.code} · Bandai 收藏`;
+  const st = state.stats[col.code] || {};
+  const counts = { all: st.total || 0 };
+  for (const k of ['wishlist', 'ordered', 'sealed', 'wip', 'done']) counts[k] = st[k] || 0;
+  const list = state.view === 'list';
+  const blank = list ? '<div class="row-item blank"></div>'
+    : '<div class="card blank"><div class="photo"></div><div class="card-body"><div class="name"></div><div class="card-foot"></div></div></div>';
+  $('main').innerHTML = `
+    <div class="series-page" style="--accent:${col.color}" aria-busy="true" inert>
+      ${colHeadHTML(col, counts)}
+      <div class="filterbar"><div class="search-wrap"><input class="search" type="search" placeholder="🔍 搜索…"></div></div>
+      <div class="grid${list ? ' list' : ''}">${blank.repeat(Math.min(counts.all, 24))}</div>
+    </div>`;
+}
+
+function renderCollectionPage() {
+  const col = state.col;
+  document.documentElement.style.setProperty('--primary', col.color);
+  document.title = `${col.code} · Bandai 收藏`;
+  const counts = statusCounts();
+
+  // category chip data (few categories → chips, not a dropdown)
+  const catCounts = {};
+  for (const m of state.items) catCounts[m.category] = (catCounts[m.category] || 0) + 1;
+  const catChips = [{ k: 'all', l: '全部', n: state.items.length }]
+    .concat(state.cats.map(c => ({ k: c, l: c, n: catCounts[c] || 0 })));
+  $('main').innerHTML = `
+    <div class="series-page" style="--accent:${col.color}">
+      ${colHeadHTML(col, counts)}
       <div class="filterbar${state.filterOpen ? ' open' : ''}">
         <div class="search-wrap">
           <input id="search" class="search" type="search" placeholder="🔍 搜索…" value="${escapeAttr(state.filter.search)}">
