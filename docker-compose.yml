@@ -1,16 +1,9 @@
-# Bandai30 in Docker, for LOCAL development on a workstation.
+# Bandai30 in Docker, built from source, for development on a workstation.
+# docker-compose.nas.yml runs the published image on a server.
 #
-# This is no longer how production runs. Production is the TrueNAS box: `git
-# push` builds an image on GitHub's runners, publishes it to GHCR, and
-# watchtower on the NAS pulls it — see docker-compose.nas.yml and
-# .github/workflows/image.yml. The self-hosted runner that used to build and
-# recreate this container on the Mac has been removed.
-#
-# It moved because of this file's `volumes:` line. On macOS a bind mount is a
-# VirtioFS forwarding layer, and the SQLite database on the other side of it
-# was silently corrupted twice — 2026-07-31 and 2026-08-06 — losing whole
-# pages with the file header among them. Use this compose file for
-# development; don't put data you care about behind it.
+# Do not keep data you care about behind this file on a Mac: Docker Desktop
+# forwards the bind mount below to a Linux VM, and SQLite databases have been
+# corrupted on the way.
 
 services:
   app:
@@ -36,13 +29,6 @@ services:
     volumes:
       # The real SQLite DB + ~600 scraped photos, persisted across rebuilds.
       # NEVER bake this into the image — data/ is gitignored personal data.
-      #
-      # BANDAI30_DATA_DIR MUST be an absolute host path in CI: the Actions
-      # runner runs `docker compose` from its own _work checkout, which has no
-      # data/ dir, so a relative `./data` would mount an empty directory and
-      # the app would come up with an empty catalog. The workflow sets it to
-      # $HOME/bandai30/data. For local runs from the project root the default
-      # `./data` resolves correctly.
       - ${BANDAI30_DATA_DIR:-./data}:/data
     # /api/collections round-trips through SQLite, so a pass here proves the
     # bind mount resolved and the DB is readable — not merely that the process

@@ -1,33 +1,23 @@
-# Running bandai30 on the TrueNAS box.
+# Running bandai30 on a server from the published image.
 #
-# Differs from docker-compose.yml in one decisive way: it does NOT build. The
-# image comes from GHCR, built by .github/workflows/image.yml on GitHub's
-# runners. Nothing in this repo executes on the NAS — it pulls a finished
-# image, which is the whole reason this arrangement is safer than putting a
-# self-hosted runner on the machine that holds your storage.
-#
-# Usage on the NAS (TrueNAS SCALE ≥ 24.10 has Docker natively; in the UI this
-# goes in Apps → Discover → Custom App → "Install via YAML"):
+# Nothing is built here: the image comes from GHCR, built by
+# .github/workflows/image.yml on GitHub's runners.
 #
 #   BANDAI30_DATA_DIR=/mnt/<pool>/<dataset>/bandai30 \
-#   BANDAI30_LAN_HOST=<nas LAN address> \
+#   BANDAI30_LAN_HOST=<LAN address> \
+#   BANDAI30_WATCHTOWER_TOKEN=unused \
 #     docker compose -f docker-compose.nas.yml up -d
 #
-#   docker compose -f docker-compose.nas.yml pull && \
-#   docker compose -f docker-compose.nas.yml up -d      # take a new build
+# On TrueNAS SCALE (24.10 or later) the "app" service can be installed as a
+# custom app instead: Apps → Discover → Custom App → Install via YAML, with the
+# variables replaced by their values. It then appears on the Apps page.
 #
-# An empty data directory is fine: the app creates the database, seeds the
-# collections and scrapes its own catalogue on first run (README, "First run").
+# An empty data directory is fine: the app creates the database and reads the
+# catalogue on first start.
 #
-# ⚠️ BANDAI30_DATA_DIR MUST be a local ZFS dataset. Never an NFS/SMB share and
-# never a path on another machine: SQLite coordinates writers with POSIX locks,
-# which network filesystems do not implement faithfully.
-#
-# That warning is also the POINT of this file. On the Mac this data lived on a
-# Docker Desktop bind mount — a VirtioFS forwarding layer — and the database
-# was silently corrupted twice (2026-07-31, 2026-08-06), losing whole pages
-# with the header among them. A local dataset on native Linux Docker removes
-# that layer entirely.
+# BANDAI30_DATA_DIR must be on a local disk, never an NFS or SMB share: SQLite
+# coordinates writers with POSIX locks, which network filesystems do not
+# implement faithfully.
 services:
   app:
     image: ghcr.io/jibril2333/bandai30:latest
