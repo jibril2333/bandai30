@@ -1015,6 +1015,7 @@ function showCollection(code, items, cats, frs) {
   state.cats = cats;
   state.franchises = frs;
   if (state.filter.category !== 'all' && !cats.includes(state.filter.category)) state.filter.category = 'all';
+  if (state.filter.franchise !== 'all' && !frs.includes(state.filter.franchise)) state.filter.franchise = 'all';
   if (!state.user) state.filter.status = 'all';
   if (!items.some(m => m.isNew)) state.filter.isNew = false;
   renderCollectionPage();
