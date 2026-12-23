@@ -190,7 +190,8 @@ advisable. `photos/` is not part of them: official pictures can be read again,
 | `POST /api/auth/passkey/begin`, `/finish?id=` | sign in with a passkey |
 | `GET /api/items?series=&q=&...` | filter list; `new=1` keeps the items added in the last 7 days |
 | `GET /api/items/{id}` | with the gallery |
-| `GET /api/collections`, `/api/stats` | |
+| `GET /api/collections` | each with the photos of its latest three products |
+| `GET /api/stats` | |
 | `GET /api/categories?series=`, `/api/franchises?series=` | |
 | `GET /photos/{name}`, `/photos/thumb/{name}` | uploads only to their owner, 404 otherwise |
 

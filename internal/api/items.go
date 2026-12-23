@@ -206,10 +206,27 @@ func (s *Server) listCollections(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if cols == nil {
-		cols = []store.Collection{}
+	covers, err := s.Store.Covers(ctxOf(r), time.Now().Format(time.DateOnly), coversPerCollection)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	writeJSON(w, http.StatusOK, cols)
+	out := make([]collectionView, len(cols))
+	for i, c := range cols {
+		out[i] = collectionView{Collection: c, Covers: []string{}}
+		for _, u := range covers[c.Code] {
+			out[i].Covers = append(out[i].Covers, s.versioned(u))
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// The home page shows this many products on each collection's box.
+const coversPerCollection = 3
+
+type collectionView struct {
+	store.Collection
+	Covers []string `json:"covers"`
 }
 
 func (s *Server) statsHandler(w http.ResponseWriter, r *http.Request) {

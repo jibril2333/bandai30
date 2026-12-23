@@ -36,13 +36,16 @@
 
 <div class="modal-bg" id="view-bg" hidden>
   <div class="modal view-modal" id="view-card">
-    <button class="view-close" id="view-close" aria-label="关闭">×</button>
+    <div class="view-top">
+      <div class="band" id="v-band"></div>
+      <button class="view-close" id="view-close" aria-label="关闭">×</button>
+    </div>
     <div class="view-media">
       <div class="view-photo" id="v-photo"></div>
       <div class="view-thumbs" id="v-thumbs" hidden></div>
     </div>
     <div class="view-info">
-    <div class="view-badges" id="v-badges"></div>
+    <span class="badge new" id="v-new" hidden>新商品</span>
     <h2 class="view-name" id="v-name"></h2>
     <div class="view-namezh" id="v-namezh" hidden></div>
     <dl class="view-facts" id="v-facts"></dl>

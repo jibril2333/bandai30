@@ -106,3 +106,40 @@ func (s *Store) NewSince(ctx context.Context, cutoff time.Time) (map[string]int6
 	}
 	return out, rows.Err()
 }
+
+// Covers returns, per collection, the catalogue photos of up to n of its latest
+// released products, newest first. today is YYYY-MM-DD.
+//
+// Colour variants of one product come out on the same day with near-identical
+// photos, so a release date contributes a single item. Accessories (parts,
+// decals, and the outfits 30MS files under Coordination) do not represent the
+// collection and are left out.
+func (s *Store) Covers(ctx context.Context, today string, n int) (map[string][]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		WITH perDate AS (
+			SELECT series, photo_url, release_date,
+			       ROW_NUMBER() OVER (PARTITION BY series, release_date ORDER BY id) AS nth
+			FROM items
+			WHERE photo_url != '' AND release_date != '' AND release_date <= ?
+			  AND category NOT LIKE '%Option%' AND category NOT LIKE '%Decal%'
+			  AND category NOT IN ('Coordination', 'デカール', 'その他')
+		), latest AS (
+			SELECT series, photo_url,
+			       ROW_NUMBER() OVER (PARTITION BY series ORDER BY release_date DESC) AS place
+			FROM perDate WHERE nth = 1
+		)
+		SELECT series, photo_url FROM latest WHERE place <= ? ORDER BY series, place`, today, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var series, url string
+		if err := rows.Scan(&series, &url); err != nil {
+			return nil, err
+		}
+		out[series] = append(out[series], url)
+	}
+	return out, rows.Err()
+}

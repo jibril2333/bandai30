@@ -393,3 +393,29 @@ func TestNewItems(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectionsCarryCovers(t *testing.T) {
+	s := newSite(t, nil)
+	if _, err := s.st.SeedCollections(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var cols []struct {
+		Code   string
+		Covers []string
+	}
+	w := s.do("", "GET", "/api/collections", "")
+	if err := json.Unmarshal(w.Body.Bytes(), &cols); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cols {
+		if c.Covers == nil {
+			t.Errorf("%s: covers is null", c.Code)
+		}
+		if c.Code == "30MS" && (len(c.Covers) != 1 || !strings.HasPrefix(c.Covers[0], "/photos/01_1.jpg?v=")) {
+			t.Errorf("30MS: %v", c.Covers)
+		}
+	}
+	if len(cols) == 0 {
+		t.Error("no collections")
+	}
+}

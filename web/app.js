@@ -307,27 +307,16 @@ async function revalidate(r, seq, paths) {
   await draw(r, seq);
 }
 
-// group collections into [{family, items:[...]}] preserving sort order
-function groupByFamily(cols) {
-  const order = [];
-  const map = {};
-  for (const c of cols) {
-    if (!map[c.family]) { map[c.family] = []; order.push(c.family); }
-    map[c.family].push(c);
-  }
-  return order.map(f => ({ family: f, cols: map[f] }));
-}
-
 function renderNav() {
   const cur = currentRoute();
-  const mineActive = cur.name === 'mine' ? ' active' : '';
+  const mineActive = cur.name === 'mine' ? 'active' : '';
   const seriesHTML = state.collections.map(c => {
     const active = cur.name === 'collection' && cur.code === c.code;
     const total = (state.stats[c.code] && state.stats[c.code].total) || 0;
     return `<a href="#/${c.slug}" class="${active ? 'active' : ''}" style="--accent:${c.color}">${c.code}<span class="nav-n">${total}</span></a>`;
   }).join('');
   $('seriesnav').innerHTML = !state.user ? seriesHTML :
-    `<a href="#/mine" class="nav-mine${mineActive}" style="--accent:#e8467a">★ 我的</a>` + seriesHTML;
+    `<a href="#/mine" class="${mineActive}" style="--accent:#e8467a">★ 我的</a>` + seriesHTML;
   $('set-link').hidden = !state.user;
   $('set-link').classList.toggle('active', cur.name === 'settings');
   // keep the active series visible in the horizontal-scroll nav (mobile)
@@ -489,6 +478,23 @@ $('theme-btn').onclick = () => {
 };
 updateThemeBtn();
 
+// ---------- box printing ----------
+// The scale is printed on the box but is not a field of its own in the official
+// data: it is read out of the name, for display only. Some names use full-width
+// digits. Names without one show none.
+const scaleOf = m => ((m.name || '').normalize('NFKC').match(/1\/\d+/) || [''])[0];
+
+// The strip across the front of a box: the grade large, the scale beside it.
+const bandHTML = m => `<b>${escapeHtml(m.category || '')}</b><span>${scaleOf(m)}</span>`;
+
+// Collection codes run from 4 to 11 characters and are set as large as their
+// block allows. Widths are in em, for the condensed face: --em is the whole
+// code, --word its longest word.
+function codeWidth(code) {
+  const em = t => [...t].reduce((n, ch) => n + (ch <= '~' ? .56 : 1.02), 0).toFixed(2);
+  return `--em:${em(code)};--word:${Math.max(...code.split(' ').map(em))}`;
+}
+
 // ---------- landing (collection dashboard) ----------
 // The dashboard's headline.
 //
@@ -560,21 +566,21 @@ function renderLanding(fresh, items) {
   const upcoming = wish.concat(onWay).filter(m => m.releaseDate && m.releaseDate > today)
     .sort((a, b) => (a.releaseDate || '').localeCompare(b.releaseDate || ''));
 
-  const sections = groupByFamily(state.collections).map(g => {
-    const cards = g.cols.map(c => {
-      const st = state.stats[c.code] || {};
-      const own = (st.sealed || 0) + (st.wip || 0) + (st.done || 0);
-      const tot = st.total || 0;
-      const pct = tot ? Math.round(100 * own / tot) : 0;
-      return `
-      <a href="#/${c.slug}" class="series-card" style="--accent:${c.color}">
-        <div class="code">${c.code}</div>
-        <div class="tagline"><span>${escapeHtml(c.name)}</span>${c.tagline ? `<span class="dot"> · </span><span>${escapeHtml(c.tagline)}</span>` : ''}</div>
-        <div class="row"><span>收录 <b>${tot}</b></span>${state.user ? `<span>已拥有 <b>${own}</b></span><span>未到货 <b>${st.ordered || 0}</b></span><span>想要 <b>${st.wishlist || 0}</b></span>` : ''}</div>
-        ${state.user ? `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>` : ''}
+  // Each collection is the side of a box, and together they make a pile.
+  const pile = state.collections.map(c => {
+    const st = state.stats[c.code] || {};
+    const own = (st.sealed || 0) + (st.wip || 0) + (st.done || 0);
+    const tot = st.total || 0;
+    return `
+      <a href="#/${c.slug}" class="box-side" style="--accent:${c.color};${codeWidth(c.code)}">
+        <div class="code">${escapeHtml(c.code)}</div>
+        <div class="info">
+          <div class="tagline"><span>${escapeHtml(c.name)}</span>${c.tagline ? `<span class="dot"> · </span><span>${escapeHtml(c.tagline)}</span>` : ''}</div>
+          <div class="row"><span>收录 <b>${tot}</b></span>${state.user ? `<span>已拥有 <b>${own}</b></span><span>未到货 <b>${st.ordered || 0}</b></span><span>想要 <b>${st.wishlist || 0}</b></span>` : ''}</div>
+        </div>
+        <div class="art">${(c.covers || []).map(u => `<img src="${escapeAttr(thumbURL(u))}" loading="lazy" decoding="async" alt="">`).join('')}</div>
+        ${state.user ? `<div class="progress"><div class="bar" style="width:${tot ? 100 * own / tot : 0}%"></div></div>` : ''}
       </a>`;
-    }).join('');
-    return `<div class="family"><h2 class="family-title">${escapeHtml(g.family || '其他')}</h2><div class="series-grid">${cards}</div></div>`;
   }).join('');
 
   const row = (title, count, cards, cls = '') => count ? `
@@ -582,24 +588,26 @@ function renderLanding(fresh, items) {
       <div class="dash-sec-h">${title} <span>${count}</span></div>
       <div class="upcoming-row${cls}">${cards.join('')}</div>
     </div>` : '';
+  // They come from every collection, so each says which.
   const card = (m, chip, lead) => `
-    <div class="upcoming-card" data-id="${escapeAttr(m.id)}">
-      <div class="uc-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img src="${escapeAttr(thumbURL(m.photoUrl))}" loading="lazy" decoding="async">` : ''}${chip}</div>
+    <div class="upcoming-card" data-id="${escapeAttr(m.id)}" style="--accent:${(byCode(m.series) || {}).color}">
+      <div class="uc-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img src="${escapeAttr(thumbURL(m.photoUrl))}" loading="lazy" decoding="async" alt="">` : ''}${chip}</div>
+      <div class="uc-band">${escapeHtml(m.series)}</div>
       <div class="uc-name">${escapeHtml(m.nameZh || m.name)}</div>
-      <div class="uc-meta">${lead}${m.price ? `<span>${fmtPrice(m.price)}</span>` : ''}</div>
+      <div class="uc-meta">${lead}<b>${fmtPrice(m.price)}</b></div>
     </div>`;
   const upcomingHTML = row('即将发售 · 想要与未到货', upcoming.length, upcoming.slice(0, 12).map(m =>
     card(m, m.isNew ? '<span class="new-chip">新商品</span>' : '', `<span class="uc-date">${escapeHtml(m.releaseDate)}</span>`)));
-  // Latest arrivals first. They come from every collection, so each says which.
+  // Latest arrivals first.
   const newHTML = row('新商品', fresh.length, fresh.slice().sort((a, b) => b.createdAt - a.createdAt).map(m =>
-    card(m, '', `<span class="uc-date" style="color:${(byCode(m.series) || {}).color}">${escapeHtml(m.series)}</span>`)), ' all');
+    card(m, '', `<span>${escapeHtml(m.releaseDate || '')}</span>`)), ' all');
 
   $('main').innerHTML = `<div class="landing dash">
     <h1>${state.user ? '我的收藏库' : '商品目录'}</h1>
     ${state.user ? heroHTML({ total, owned: owned.length, onWay: onWay.length, wish: wish.length, spent }) : ''}
     ${upcomingHTML}
     ${newHTML}
-    ${sections}
+    <div class="pile">${pile}</div>
   </div>`;
   $('main').querySelectorAll('.upcoming-card').forEach(el => { el.onclick = () => openView(el.dataset.id); });
 }
@@ -633,16 +641,15 @@ function renderMine(items, key) {
   const sections = order.filter(code => byColl[code]).map(code => {
     const col = byCode(code) || { code, type: 'kit', color: '#e8467a' };
     const list = byColl[code].slice().sort((a, b) => (rank[a.status] - rank[b.status]) || (b.releaseDate || '').localeCompare(a.releaseDate || ''));
-    return `<div class="family">
-      <h2 class="family-title" style="color:${col.color}">${escapeHtml(col.code)} <span style="opacity:.6">${list.length}</span></h2>
+    return `<div class="family" style="--accent:${col.color}">
+      <h2 class="family-title"><b>${escapeHtml(col.code)}</b><span>${list.length}</span></h2>
       <div class="grid">${list.map(m => cardHTML(m, col.type, today)).join('')}</div>
     </div>`;
   }).join('');
 
-  $('main').innerHTML = `<div class="series-page">
-    <div class="head">
-      <h1 style="color:var(--primary)">★ 我的收藏</h1>
-      <div class="mine-spent">已投入 <b>¥${spent.toLocaleString()}</b></div>
+  $('main').innerHTML = `<div class="series-page" style="--accent:var(--primary)">
+    <div class="col-head">
+      ${statRowHTML('<h1>我的收藏</h1>', [{ n: fmtPrice(spent) || '¥0', label: '已投入' }])}
     </div>
     <nav class="mine-filter" aria-label="状态">
       ${MINE_FILTERS.map(f => `<a href="#/mine${f.key && '/' + f.key}" class="pill${f === filter ? ' active' : ''}"${f === filter ? ' aria-current="page"' : ''}>${f.label}<span class="count">${items.filter(m => f.has(m.status)).length}</span></a>`).join('')}
@@ -1060,7 +1067,7 @@ function renderWaiting(col) {
   for (const k of ['wishlist', 'ordered', 'sealed', 'wip', 'done']) counts[k] = st[k] || 0;
   const list = state.view === 'list';
   const blank = list ? '<div class="row-item blank"></div>'
-    : '<div class="card blank"><div class="photo"></div><div class="card-body"><div class="name"></div><div class="card-foot"></div></div></div>';
+    : '<div class="card blank"><div class="photo"></div><div class="band"></div><div class="card-body"><div class="name"></div><div class="card-foot"></div></div></div>';
   $('main').innerHTML = `
     <div class="series-page" style="--accent:${col.color}" aria-busy="true" inert>
       ${colHeadHTML(col, counts)}
@@ -1489,7 +1496,7 @@ function cardHTML(m, type, today) {
   const upcoming = rd && rd > today;
   const search = `${m.name} ${m.nameZh} ${m.notes}`.toLowerCase();
   return `
-    <div class="item card${m.status !== 'none' ? ' is-marked s-' + m.status : ''}" data-id="${escapeAttr(m.id)}" data-cat="${escapeAttr(m.category || '')}" data-status="${escapeAttr(m.status)}" data-fr="${escapeAttr(m.franchise || '')}"${m.isNew ? ' data-new="1"' : ''} data-search="${escapeAttr(search)}">
+    <div class="item card" data-id="${escapeAttr(m.id)}" data-cat="${escapeAttr(m.category || '')}" data-status="${escapeAttr(m.status)}" data-fr="${escapeAttr(m.franchise || '')}"${m.isNew ? ' data-new="1"' : ''} data-search="${escapeAttr(search)}">
       <div class="photo${m.photoUrl ? '' : ' noimg'}">
         ${m.photoUrl ? `<img data-src="${escapeAttr(thumbURL(m.photoUrl))}" decoding="async" alt="">` : ''}
         ${m.status !== 'none' ? `<span class="status-chip s-${m.status}">${statusLabel(m.status, type)}</span>` : ''}
@@ -1497,12 +1504,12 @@ function cardHTML(m, type, today) {
         ${m.isNew ? '<span class="new-chip">新商品</span>' : ''}
         ${m.myPhotos ? `<span class="mine-chip" title="我的照片 ${m.myPhotos} 张">📷 ${m.myPhotos}</span>` : ''}
       </div>
+      <div class="band">${bandHTML(m)}</div>
       <div class="card-body">
         <div class="name">${escapeHtml(m.name || m.nameZh || '(未命名)')}</div>
         ${m.nameZh && m.name ? `<div class="name-zh">${escapeHtml(m.nameZh)}</div>` : ''}
         <div class="card-foot">
-          ${m.category ? `<span class="badge cat">${escapeHtml(m.category)}</span>` : '<span></span>'}
-          <span class="rel">${rd ? escapeHtml(rd) : ''}${fmtPrice(m.price) ? `<b>${fmtPrice(m.price)}</b>` : ''}</span>
+          <span class="rel">${escapeHtml(rd)}</span><b class="yen">${fmtPrice(m.price)}</b>
         </div>
       </div>
     </div>`;
@@ -1514,11 +1521,11 @@ function rowHTML(m, type, today) {
   const upcoming = rd && rd > today;
   const search = `${m.name} ${m.nameZh} ${m.notes}`.toLowerCase();
   return `
-    <div class="item row-item${m.status !== 'none' ? ' is-marked s-' + m.status : ''}" data-id="${escapeAttr(m.id)}" data-cat="${escapeAttr(m.category || '')}" data-status="${escapeAttr(m.status)}" data-fr="${escapeAttr(m.franchise || '')}"${m.isNew ? ' data-new="1"' : ''} data-search="${escapeAttr(search)}">
+    <div class="item row-item" data-id="${escapeAttr(m.id)}" data-cat="${escapeAttr(m.category || '')}" data-status="${escapeAttr(m.status)}" data-fr="${escapeAttr(m.franchise || '')}"${m.isNew ? ' data-new="1"' : ''} data-search="${escapeAttr(search)}">
       <div class="ri-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img data-src="${escapeAttr(thumbURL(m.photoUrl))}" decoding="async" alt="">` : ''}</div>
       <div class="ri-main">
         <div class="ri-name">${escapeHtml(m.name || m.nameZh || '(未命名)')}</div>
-        <div class="ri-sub">${m.category ? escapeHtml(m.category) : ''}${rd ? `<span class="${upcoming ? 'upcoming' : ''}">${escapeHtml(rd)}${upcoming ? ' · 未发售' : ''}</span>` : ''}${m.isNew ? '<span class="badge new">新商品</span>' : ''}</div>
+        <div class="ri-sub"><span class="ri-grade">${bandHTML(m)}</span>${rd ? `<span class="${upcoming ? 'upcoming' : ''}">${escapeHtml(rd)}${upcoming ? ' · 未发售' : ''}</span>` : ''}${m.isNew ? '<span class="badge new">新商品</span>' : ''}</div>
       </div>
       ${m.status !== 'none' ? `<span class="badge s-${m.status}">${statusLabel(m.status, type)}</span>` : state.user ? '<span class="badge s-none">未拥有</span>' : ''}
       <div class="ri-price">${fmtPrice(m.price) || ''}</div>
@@ -1539,10 +1546,9 @@ function openView(id) {
   // rest so opening a card never waits on a request.
   $('v-thumbs').hidden = true;
   loadGallery(id, m.photoUrl);
-  $('v-badges').innerHTML =
-    `<span class="badge series" style="background:${col.color}22;color:${col.color}">${escapeHtml(col.code || m.series)}</span>` +
-    (m.category ? `<span class="badge cat">${escapeHtml(m.category)}</span>` : '') +
-    (m.isNew ? '<span class="badge new">新商品</span>' : '');
+  $('view-card').style.setProperty('--accent', col.color);
+  $('v-band').innerHTML = `${bandHTML(m)}<i>${escapeHtml(col.code || m.series)}</i>`;
+  $('v-new').hidden = !m.isNew;
   $('v-name').textContent = m.name || m.nameZh || '(未命名)';
   const zh = $('v-namezh');
   if (m.nameZh && m.name) { zh.textContent = m.nameZh; zh.hidden = false; } else zh.hidden = true;
@@ -1801,7 +1807,7 @@ function fillForm(m) {
 }
 function closeModal() { $('modal-bg').hidden = true; state.editingId = null; }
 async function saveModal() {
-  showSave('保存中…', '#7a7074');
+  showSave('保存中…');
   try {
     await api.saveItem(state.editingId, {
       status: $('f-status').value,
@@ -1812,7 +1818,7 @@ async function saveModal() {
   } catch (e) { alert('保存失败: ' + e.message); return; }
   closeModal();
   await render();
-  showSave('已保存 ✓', '#047857');
+  showSave('已保存 ✓', 'var(--t-done)');
 }
 async function deleteModal() {
   if (!state.editingId) return;
