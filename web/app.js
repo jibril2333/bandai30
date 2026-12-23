@@ -529,7 +529,7 @@ function heroHTML({ total, owned, onWay, wish, spent }) {
       `<div class="hs-n hs-money">${spent ? fmtPrice(spent) : '¥0'}</div><div class="hs-l">已投入</div>`,
       [
         { n: owned, cls: 'own', label: '已拥有', href: '#/mine/owned' },
-        onWay ? { n: onWay, cls: 'way', label: '未到货', href: '#/mine/ordered' } : null,
+        { n: onWay, cls: 'way', label: '未到货', href: '#/mine/ordered' },
         { n: wish, cls: 'want', label: '想要', href: '#/mine/wishlist' },
         { n: total, cls: 'all', label: '收录' },
       ])}
@@ -570,7 +570,7 @@ function renderLanding(fresh, items) {
       <a href="#/${c.slug}" class="series-card" style="--accent:${c.color}">
         <div class="code">${c.code}</div>
         <div class="tagline"><span>${escapeHtml(c.name)}</span>${c.tagline ? `<span class="dot"> · </span><span>${escapeHtml(c.tagline)}</span>` : ''}</div>
-        <div class="row"><span>共 <b>${tot}</b></span>${state.user ? `<span>已拥有 <b>${own}</b></span>` : ''}${st.ordered ? `<span>未到货 <b>${st.ordered}</b></span>` : ''}${st.wishlist ? `<span>想要 <b>${st.wishlist}</b></span>` : ''}</div>
+        <div class="row"><span>收录 <b>${tot}</b></span>${state.user ? `<span>已拥有 <b>${own}</b></span><span>未到货 <b>${st.ordered || 0}</b></span><span>想要 <b>${st.wishlist || 0}</b></span>` : ''}</div>
         ${state.user ? `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>` : ''}
       </a>`;
     }).join('');
@@ -772,7 +772,7 @@ function wireAccount() {
       </div>`).join('') || '<div class="set-row"><div class="set-label"><small>暂无 Passkey</small></div></div>';
     $('pk-list').querySelectorAll('button').forEach(b => {
       b.onclick = async () => {
-        if (!confirm('确认删除这个 Passkey？')) return;
+        if (!confirm('确认删除此 Passkey？')) return;
         try { await api.delPasskey(b.dataset.id); say('pk-state', ''); await paintPasskeys(); }
         catch (e) { say('pk-state', '失败: ' + e.message, 'err'); }
       };
@@ -1025,6 +1025,8 @@ function statusCounts() {
   return c;
 }
 
+const ownedBarHTML = pct => progressHTML([{ n: pct, cls: 'own', pct }], `${pct.toFixed(1)}% 已拥有`);
+
 // The head of a collection's page. counts: items by status, and all of them.
 function colHeadHTML(col, counts) {
   const owned = counts.sealed + counts.wip + counts.done;   // in hand; see isOwned
@@ -1032,9 +1034,11 @@ function colHeadHTML(col, counts) {
         ${statRowHTML(
           `<h1>${escapeHtml(col.code)}</h1><div class="hs-l">${escapeHtml(col.name)}${col.tagline ? ' · ' + escapeHtml(col.tagline) : ''}</div>`,
           [
-            state.user ? { n: `<span id="owned-count">${owned}</span>`, cls: 'own', label: '已拥有' } : null,
-            counts.ordered ? { n: counts.ordered, cls: 'way', label: '未到货' } : null,
-            counts.wishlist ? { n: counts.wishlist, cls: 'want', label: '想要' } : null,
+            ...(state.user ? [
+              { n: owned, cls: 'own', label: '已拥有' },
+              { n: counts.ordered, cls: 'way', label: '未到货' },
+              { n: counts.wishlist, cls: 'want', label: '想要' },
+            ] : []),
             { n: counts.all, cls: 'all', label: '收录' },
           ],
           `<span class="save-state" id="save-state"></span>
@@ -1042,9 +1046,7 @@ function colHeadHTML(col, counts) {
              <button data-v="grid" class="${state.view === 'grid' ? 'active' : ''}" aria-label="网格视图">▦</button>
              <button data-v="list" class="${state.view === 'list' ? 'active' : ''}" aria-label="列表视图">☰</button>
            </div>`)}
-        ${state.user ? progressHTML(
-          [{ n: owned, cls: 'own', pct: counts.all ? 100 * owned / counts.all : 0 }],
-          `${counts.all ? (100 * owned / counts.all).toFixed(1) : '0.0'}% 已拥有`) : ''}
+        ${state.user ? ownedBarHTML(counts.all ? 100 * owned / counts.all : 0) : ''}
       </div>`;
 }
 
@@ -1440,15 +1442,21 @@ function refreshCard(m) {
   else fresh.querySelectorAll('img[data-src]').forEach(i => { i.src = i.dataset.src; });
 }
 
-// Update the status-chip counts + "已拥有 N" without rebuilding the toolbar.
+// Update the status chips and the collection's header without rebuilding the
+// toolbar.
 function refreshStatusUI() {
   const counts = statusCounts();
   document.querySelectorAll('#status-chips .pill').forEach(el => {
     const c = el.querySelector('.count');
     if (c) c.textContent = counts[el.dataset.status] ?? 0;
   });
-  const oc = $('owned-count');
-  if (oc) oc.textContent = counts.sealed + counts.wip + counts.done;
+  const head = document.querySelector('.col-head');
+  if (!head || !state.user) return;
+  const owned = counts.sealed + counts.wip + counts.done;
+  for (const [cls, n] of [['own', owned], ['way', counts.ordered], ['want', counts.wishlist]])
+    head.querySelector(`.hs.${cls} .hs-n`).textContent = n;
+  const pct = counts.all ? 100 * owned / counts.all : 0;
+  head.querySelector('.hero-progress').outerHTML = ownedBarHTML(pct);
 }
 
 // Reflect the active filter on the chips without rebuilding the page.
@@ -1487,7 +1495,7 @@ function cardHTML(m, type, today) {
         ${m.status !== 'none' ? `<span class="status-chip s-${m.status}">${statusLabel(m.status, type)}</span>` : ''}
         ${upcoming ? '<span class="soon-chip">未发售</span>' : ''}
         ${m.isNew ? '<span class="new-chip">新商品</span>' : ''}
-        ${m.myPhotos ? `<span class="mine-chip" title="我拍的照片 ${m.myPhotos} 张">📷 ${m.myPhotos}</span>` : ''}
+        ${m.myPhotos ? `<span class="mine-chip" title="我的照片 ${m.myPhotos} 张">📷 ${m.myPhotos}</span>` : ''}
       </div>
       <div class="card-body">
         <div class="name">${escapeHtml(m.name || m.nameZh || '(未命名)')}</div>
@@ -1510,7 +1518,7 @@ function rowHTML(m, type, today) {
       <div class="ri-photo${m.photoUrl ? '' : ' noimg'}">${m.photoUrl ? `<img data-src="${escapeAttr(thumbURL(m.photoUrl))}" decoding="async" alt="">` : ''}</div>
       <div class="ri-main">
         <div class="ri-name">${escapeHtml(m.name || m.nameZh || '(未命名)')}</div>
-        <div class="ri-sub">${m.category ? escapeHtml(m.category) : ''}${rd ? `<span class="${upcoming ? 'upcoming' : ''}">${escapeHtml(rd)}${upcoming ? ' 未发售' : ''}</span>` : ''}${m.isNew ? '<span class="badge new">新商品</span>' : ''}</div>
+        <div class="ri-sub">${m.category ? escapeHtml(m.category) : ''}${rd ? `<span class="${upcoming ? 'upcoming' : ''}">${escapeHtml(rd)}${upcoming ? ' · 未发售' : ''}</span>` : ''}${m.isNew ? '<span class="badge new">新商品</span>' : ''}</div>
       </div>
       ${m.status !== 'none' ? `<span class="badge s-${m.status}">${statusLabel(m.status, type)}</span>` : state.user ? '<span class="badge s-none">未拥有</span>' : ''}
       <div class="ri-price">${fmtPrice(m.price) || ''}</div>
@@ -1655,7 +1663,7 @@ function renderMyPhotos(id) {
   box.querySelectorAll('.mp-del').forEach(b => {
     b.onclick = async (e) => {
       e.stopPropagation();
-      if (!confirm('删除这张照片？')) return;
+      if (!confirm('确认删除此照片？')) return;
       try {
         await api.delUserPhoto(id, b.dataset.pid);
         myPhotos = myPhotos.filter(p => String(p.id) !== String(b.dataset.pid));
@@ -1740,7 +1748,7 @@ function showSave(text, color) {
   const el = $('save-state');
   if (!el) return;
   el.textContent = text; el.style.color = color || '';
-  if (text.startsWith('已保存') || text.startsWith('刷新完成')) {
+  if (text.startsWith('已保存')) {
     setTimeout(() => { if (el.textContent === text) { el.textContent = ''; el.style.color = ''; } }, 2000);
   }
 }
@@ -1808,7 +1816,7 @@ async function saveModal() {
 }
 async function deleteModal() {
   if (!state.editingId) return;
-  if (!confirm('确认删除？')) return;
+  if (!confirm('确认删除此商品？')) return;
   try { await api.deleteItem(state.editingId); }
   catch (e) { alert(e.message); return; }
   closeModal();
