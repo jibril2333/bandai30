@@ -21,6 +21,7 @@ import (
 	"github.com/rei/bandai30/internal/auth"
 	"github.com/rei/bandai30/internal/notify"
 	"github.com/rei/bandai30/internal/scrape"
+	"github.com/rei/bandai30/internal/site"
 	"github.com/rei/bandai30/internal/store"
 )
 
@@ -180,12 +181,7 @@ func main() {
 	}
 
 	scraper := scrape.New(st, photosDir)
-	// The environment only seeds the defaults; once the owner saves anything on
-	// the settings page, the database wins. That matters here because the
-	// container is recreated on every deploy.
-	defInterval := os.Getenv("BANDAI30_SCRAPE_INTERVAL")
-	defFull := os.Getenv("BANDAI30_FULL_INTERVAL")
-	if cfg, err := st.GetSettings(ctx, defInterval, defFull); err == nil {
+	if cfg, err := st.GetSettings(ctx); err == nil {
 		log.Printf("auto-scrape: incremental=%v full=%v (ntfy: %v)",
 			orOff(cfg.Interval()), orOff(cfg.Full()), cfg.NtfyTopic != "")
 	}
@@ -213,7 +209,7 @@ func main() {
 	// shouldn't have to configure a schedule to get any data at all.
 	go func() {
 		firstRunScrape(ctx, st, scraper)
-		scheduledScrape(ctx, st, scraper, defInterval, defFull)
+		scheduledScrape(ctx, st, scraper)
 	}()
 	// Backups get their own goroutine on purpose: a scrape that hangs on a
 	// slow site must not be able to stop them, and they are the one thing
@@ -332,30 +328,21 @@ const lastBackupKey = "last_backup_at"
 // redeploy doesn't fire a scrape while the container is still settling.
 const settleDelay = 2 * time.Minute
 
-// scheduledScrape refreshes every collection on a persistent schedule and
-// pushes a phone notification (via ntfy) summarising any brand-new items.
+// ntfyNow builds a publisher from the CURRENT settings.
 //
-// The interval is measured from the last attempt RECORDED IN THE DATABASE,
-// not from process start. A plain time.Ticker restarts its countdown on every
-// launch, which is fine at 24h but breaks at weekly cadence: this app is
-// redeployed by git push and the Mac sleeps/reboots, so a week-long timer
-// would keep getting reset and might never fire at all. Persisting the
-// timestamp also means a scrape missed while the machine was off runs shortly
-// after it comes back, instead of being silently skipped.
-// scheduledScrape refreshes on a persistent schedule and pushes a phone
-// notification (via ntfy) summarising any brand-new items.
-//
-// The interval and mode are re-read from the database every cycle, so a change
-// made on the settings page takes effect at the next tick instead of needing a
-// restart. defInterval/defMode seed the very first read from the environment.
-//
-// The interval is measured from the last attempt RECORDED IN THE DATABASE, not
-// from process start. A plain time.Ticker restarts its countdown on every
-// launch, which is fine at 24h but breaks at weekly cadence: this app is
-// redeployed by git push and the Mac sleeps/reboots, so a week-long timer would
-// keep getting reset and might never fire at all. Persisting the timestamp also
-// means a scrape missed while the machine was off runs shortly after it comes
-// back, instead of being silently skipped.
+// Resolved per send rather than captured at startup, because the settings page
+// can change the topic or token at any moment and these goroutines outlive any
+// single edit. An unreadable settings row yields a disabled publisher, which
+// Send treats as a no-op — a notification is not worth crashing a scrape over.
+func ntfyNow(ctx context.Context, st *store.Store) *notify.Ntfy {
+	cfg, err := st.GetSettings(ctx)
+	if err != nil {
+		log.Printf("ntfy: read settings: %v", err)
+		return notify.New("", "", "")
+	}
+	return notify.New(cfg.NtfyServer, cfg.NtfyTopic, cfg.NtfyToken)
+}
+
 // scheduledScrape drives two independent schedules and pushes a phone
 // notification (via ntfy) summarising any brand-new items.
 //
@@ -372,24 +359,9 @@ const settleDelay = 2 * time.Minute
 // app redeployed by git push and the host sleeping, a week-long timer could
 // keep getting reset and never fire. Persisting also means a run missed while
 // the machine was off happens shortly after it returns.
-// ntfyNow builds a publisher from the CURRENT settings.
-//
-// Resolved per send rather than captured at startup, because the settings page
-// can change the topic or token at any moment and these goroutines outlive any
-// single edit. An unreadable settings row yields a disabled publisher, which
-// Send treats as a no-op — a notification is not worth crashing a scrape over.
-func ntfyNow(ctx context.Context, st *store.Store) *notify.Ntfy {
-	cfg, err := st.GetSettings(ctx, "", "")
-	if err != nil {
-		log.Printf("ntfy: read settings: %v", err)
-		return notify.New("", "", "")
-	}
-	return notify.New(cfg.NtfyServer, cfg.NtfyTopic, cfg.NtfyToken)
-}
-
-func scheduledScrape(ctx context.Context, st *store.Store, scraper *scrape.Client, defInterval, defFull string) {
+func scheduledScrape(ctx context.Context, st *store.Store, scraper *scrape.Client) {
 	for {
-		cfg, err := st.GetSettings(ctx, defInterval, defFull)
+		cfg, err := st.GetSettings(ctx)
 		if err != nil {
 			log.Printf("auto-scrape: read settings: %v", err)
 		}
@@ -479,7 +451,7 @@ func scheduledScrape(ctx context.Context, st *store.Store, scraper *scrape.Clien
 // backup could then never fire on a week with daily deploys.
 func scheduledBackup(ctx context.Context, st *store.Store, dir string) {
 	for {
-		cfg, err := st.GetSettings(ctx, "", "")
+		cfg, err := st.GetSettings(ctx)
 		if err != nil {
 			log.Printf("backup: read settings: %v", err)
 		}
@@ -515,7 +487,7 @@ func scheduledBackup(ctx context.Context, st *store.Store, dir string) {
 			// Worth interrupting the owner for: this is the safety net itself
 			// failing, and it failed silently once already.
 			log.Printf("backup FAILED: %v", err)
-			_ = ntfyNow(ctx, st).Send(ctx, "Bandai30: 备份失败", err.Error(), "warning,floppy_disk")
+			_ = ntfyNow(ctx, st).Send(ctx, site.Name+" · 备份失败", err.Error(), "warning,floppy_disk")
 			continue
 		}
 		n, _ := store.PruneBackups(dir, cfg.BackupKeep)
@@ -532,17 +504,11 @@ func notifyScrape(ctx context.Context, db *store.Store, st scrape.RunState) {
 	if len(st.NewItems) == 0 && len(st.Changes) == 0 {
 		return
 	}
-	var head []string
-	if n := len(st.NewItems); n > 0 {
-		head = append(head, fmt.Sprintf("%d 个新品", n))
-	}
-	if n := len(st.Changes); n > 0 {
-		head = append(head, fmt.Sprintf("%d 项变更", n))
-	}
+	title := fmt.Sprintf("%s · 新商品 %d · 变更 %d", site.Name, len(st.NewItems), len(st.Changes))
 
 	var body []string
 	if len(st.NewItems) > 0 {
-		body = append(body, "【新品】")
+		body = append(body, "【新商品】")
 		body = append(body, capped(st.NewItems, 10)...)
 	}
 	if len(st.Changes) > 0 {
@@ -552,8 +518,7 @@ func notifyScrape(ctx context.Context, db *store.Store, st scrape.RunState) {
 		body = append(body, "【变更】")
 		body = append(body, capped(st.Changes, 10)...)
 	}
-	if err := ntfyNow(ctx, db).Send(ctx, "Bandai30: "+strings.Join(head, " · "),
-		strings.Join(body, "\n"), "new,robot"); err != nil {
+	if err := ntfyNow(ctx, db).Send(ctx, title, strings.Join(body, "\n"), "new,robot"); err != nil {
 		log.Printf("auto-scrape: ntfy send: %v", err)
 	}
 }
@@ -564,7 +529,7 @@ func capped(list []string, n int) []string {
 		return list
 	}
 	return append(append([]string{}, list[:n]...),
-		fmt.Sprintf("…还有 %d 条", len(list)-n))
+		fmt.Sprintf("另有 %d 件", len(list)-n))
 }
 
 func reapSessions(ctx context.Context, st *store.Store) {

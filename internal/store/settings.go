@@ -7,8 +7,7 @@ import (
 )
 
 // Settings the owner can change from the UI. They live in the meta table so a
-// change survives a redeploy — the container is recreated on every push, and
-// anything held only in the environment would revert to the compose default.
+// change survives a redeploy: the container is recreated on every push.
 type Settings struct {
 	// AutoInterval is how often the cheap listing-only refresh runs, as a Go
 	// duration ("168h"). Empty disables it.
@@ -23,12 +22,7 @@ type Settings struct {
 	// BackupKeep is how many snapshots to retain. They are ~300 KB each.
 	BackupKeep int `json:"backupKeep"`
 
-	// ntfy push. These used to arrive from the environment, which meant the
-	// container had to be recreated to change a topic — and after the move to
-	// the NAS, where CI no longer touches the host, changing one meant editing
-	// YAML on the box. They live here for the same reason the intervals do.
-	//
-	// NtfyToken never leaves the server: the API reports whether one is set,
+	// ntfy push. NtfyToken never leaves the server: the API reports whether one is set,
 	// not what it is.
 	NtfyServer string `json:"ntfyServer"`
 	NtfyTopic  string `json:"ntfyTopic"`
@@ -44,19 +38,21 @@ const (
 	keyNtfyTopic      = "ntfy_topic"
 	keyNtfyToken      = "ntfy_token"
 
-	// defaultBackupInterval/Keep apply when nothing was ever configured: daily,
-	// a fortnight of history. At ~300 KB a snapshot that is ~4 MB total.
+	// What applies until something is saved on the settings page: listings
+	// weekly, detail pages monthly, and a daily snapshot with a fortnight of
+	// history.
+	defaultAutoInterval   = "168h"
+	defaultFullInterval   = "720h"
 	defaultBackupInterval = "24h"
 	defaultBackupKeep     = 14
 )
 
-// GetSettings returns the stored settings, falling back to the supplied
-// defaults for anything never set (first boot reads them from the
-// environment, so an untouched install behaves exactly as before).
-func (s *Store) GetSettings(ctx context.Context, defInterval, defFull string) (Settings, error) {
+// GetSettings returns the stored settings, with the defaults above for
+// anything never saved.
+func (s *Store) GetSettings(ctx context.Context) (Settings, error) {
 	out := Settings{
-		AutoInterval:   defInterval,
-		FullInterval:   defFull,
+		AutoInterval:   defaultAutoInterval,
+		FullInterval:   defaultFullInterval,
 		BackupInterval: defaultBackupInterval,
 		BackupKeep:     defaultBackupKeep,
 	}

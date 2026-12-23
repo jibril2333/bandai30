@@ -1,6 +1,7 @@
 // Bandai collection tracker — single-page client. Vanilla JS, hash routes,
 // collection list driven by /api/collections.
 const $ = id => document.getElementById(id);
+const SITE_NAME = 'Bandai 收藏';
 
 // Status vocabulary differs by collection type:
 //  - kit:      assemble-it-yourself model → tracks build progress
@@ -376,7 +377,7 @@ function checkNewPassword(f) {
 }
 
 function renderLogin() {
-  document.title = '登录 · Bandai 收藏';
+  document.title = `登录 · ${SITE_NAME}`;
   $('main').innerHTML = `
     <form class="login" id="login-form">
       <h1>登录</h1>
@@ -403,7 +404,7 @@ function renderLogin() {
 }
 
 function renderRegister(invite) {
-  document.title = '注册 · Bandai 收藏';
+  document.title = `注册 · ${SITE_NAME}`;
   $('main').innerHTML = `
     <form class="login" id="register-form">
       <h1>注册</h1>
@@ -536,13 +537,13 @@ function heroHTML({ total, owned, onWay, wish, spent }) {
       [{ n: owned, cls: 'own', pct: p(owned) },
        { n: onWay, cls: 'way', pct: p(onWay) },
        { n: wish, cls: 'want', pct: p(wish) }],
-      `${p(owned).toFixed(1)}% 已收集`)}
+      `${p(owned).toFixed(1)}% 已拥有`)}
   </div>`;
 }
 
 // fresh: what was added to the catalogue lately. items: everything owned or wanted.
 function renderLanding(fresh, items) {
-  document.title = 'Bandai 收藏';
+  document.title = SITE_NAME;
   const marked = new Set(items.map(m => m.id));
   state.items = items.concat(fresh.filter(m => !marked.has(m.id)));   // so openView can find them
   state.col = null;
@@ -569,7 +570,7 @@ function renderLanding(fresh, items) {
       <a href="#/${c.slug}" class="series-card" style="--accent:${c.color}">
         <div class="code">${c.code}</div>
         <div class="tagline"><span>${escapeHtml(c.name)}</span>${c.tagline ? `<span class="dot"> · </span><span>${escapeHtml(c.tagline)}</span>` : ''}</div>
-        <div class="row"><span>共 <b>${tot}</b></span>${state.user ? `<span>已收 <b>${own}</b></span>` : ''}${st.ordered ? `<span>未到货 <b>${st.ordered}</b></span>` : ''}${st.wishlist ? `<span>想要 <b>${st.wishlist}</b></span>` : ''}</div>
+        <div class="row"><span>共 <b>${tot}</b></span>${state.user ? `<span>已拥有 <b>${own}</b></span>` : ''}${st.ordered ? `<span>未到货 <b>${st.ordered}</b></span>` : ''}${st.wishlist ? `<span>想要 <b>${st.wishlist}</b></span>` : ''}</div>
         ${state.user ? `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>` : ''}
       </a>`;
     }).join('');
@@ -616,7 +617,7 @@ function fmtPrice(s) {
 
 function renderMine(items, key) {
   const filter = MINE_FILTERS.find(f => f.key === key);
-  document.title = (key ? filter.label + ' · ' : '') + '我的收藏 · Bandai 收藏';
+  document.title = (key ? filter.label + ' · ' : '') + `我的收藏 · ${SITE_NAME}`;
   state.items = items;        // so openView can find them
   state.col = null;
 
@@ -641,7 +642,7 @@ function renderMine(items, key) {
   $('main').innerHTML = `<div class="series-page">
     <div class="head">
       <h1 style="color:var(--primary)">★ 我的收藏</h1>
-      <div class="mine-spent">估算投入 <b>¥${spent.toLocaleString()}</b></div>
+      <div class="mine-spent">已投入 <b>¥${spent.toLocaleString()}</b></div>
     </div>
     <nav class="mine-filter" aria-label="状态">
       ${MINE_FILTERS.map(f => `<a href="#/mine${f.key && '/' + f.key}" class="pill${f === filter ? ' active' : ''}"${f === filter ? ' aria-current="page"' : ''}>${f.label}<span class="count">${items.filter(m => f.has(m.status)).length}</span></a>`).join('')}
@@ -672,7 +673,7 @@ const INTERVALS = [
 ];
 
 function fmtTime(unix) {
-  if (!unix) return '—';
+  if (!unix) return '暂无';
   const d = new Date(unix * 1000);
   const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -826,7 +827,7 @@ function wireAccount() {
 }
 
 async function renderSettings(seq) {
-  document.title = '设置 · Bandai 收藏';
+  document.title = `设置 · ${SITE_NAME}`;
   state.col = null;
   const account = state.noAuth ? '' : accountHTML();
   if (!state.admin) {
@@ -844,10 +845,7 @@ async function renderSettings(seq) {
   }
   if (seq !== drawSeq) return;
 
-  // "上次 → 下次" reads as a range, and an em-dash for "never" reads as a
-  // missing value rather than a state. Say the state instead.
-  const when = (last, next) =>
-    !last ? '未运行过' : `上次 ${fmtTime(last)}` + (next ? ` · 下次 ${fmtTime(next)}` : ' · 不再自动运行');
+  const when = (last, next) => `上次 ${fmtTime(last)} · 下次 ${fmtTime(next)}`;
 
   $('main').innerHTML = `<div class="landing settings">
     <h1>设置</h1>
@@ -855,12 +853,12 @@ async function renderSettings(seq) {
     <div class="set-card">
       <div class="set-title">自动更新</div>
       <div class="set-row">
-        <div class="set-label"><b>增量</b><small>只读列表页：新品、改价、改名。约 1 分钟</small>
+        <div class="set-label"><b>增量</b>
           <small class="set-when">${when(cfg.lastRun, cfg.nextRun)}</small></div>
         ${intervalSelect('s-interval', cfg.autoInterval)}
       </div>
       <div class="set-row">
-        <div class="set-label"><b>全量</b><small>逐个打开详情页补齐多图并替换占位图。数分钟</small>
+        <div class="set-label"><b>全量</b>
           <small class="set-when">${when(cfg.lastFullRun, cfg.nextFullRun)}</small></div>
         ${intervalSelect('s-full', cfg.fullInterval)}
       </div>
@@ -872,7 +870,7 @@ async function renderSettings(seq) {
         </div>
       </div>
       <div class="set-row">
-        <div class="set-label"><b>作品标注</b><small>从万代的作品索引重读每件属于哪部作品，用于目录页的「作品」筛选</small></div>
+        <div class="set-label"><b>作品标注</b></div>
         <button id="s-retag">重新标注</button>
       </div>
       <div class="set-actions">
@@ -894,7 +892,7 @@ async function renderSettings(seq) {
       <div class="set-row">
         <div class="set-label"><b>令牌</b></div>
         <input id="s-ntfy-token" class="set-text" type="password" autocomplete="new-password"
-               placeholder="${cfg.ntfyTokenSet ? '已设置 · 输入以更改' : '公共 ntfy.sh 不需要'}">
+               placeholder="${cfg.ntfyTokenSet ? '已设置' : '未设置'}">
         ${cfg.ntfyTokenSet ? '<button id="n-clear" class="ghost-sm">清除</button>' : ''}
       </div>
       <div class="set-actions">
@@ -906,12 +904,12 @@ async function renderSettings(seq) {
     <div class="set-card">
       <div class="set-title">自动备份</div>
       <div class="set-row">
-        <div class="set-label"><b>周期</b><small>快照先做完整性校验，不合格直接丢弃。每份约 300 KB</small>
+        <div class="set-label"><b>周期</b>
           <small class="set-when">${when(cfg.lastBackup, cfg.nextBackup)}</small></div>
         ${intervalSelect('s-backup', cfg.backupInterval)}
       </div>
       <div class="set-row">
-        <div class="set-label"><b>保留份数</b><small>超出的自动删除，最旧的先删</small></div>
+        <div class="set-label"><b>保留份数</b></div>
         <input id="s-keep" type="number" min="1" max="365" value="${cfg.backupKeep || 14}">
       </div>
       <div class="set-actions">
@@ -977,7 +975,7 @@ async function renderSettings(seq) {
     try {
       await api.saveSettings(collect());
       await api.testNtfy();
-      st.textContent = '已发送，看手机 ✓'; st.className = 'set-state ok';
+      st.textContent = '已发送 ✓'; st.className = 'set-state ok';
     } catch (e) {
       st.textContent = '失败: ' + e.message; st.className = 'set-state err';
     }
@@ -985,10 +983,10 @@ async function renderSettings(seq) {
 
   $('s-retag').onclick = async () => {
     const st = $('r-state');
-    st.textContent = '标注中…（约两分钟）'; st.className = 'set-state';
+    st.textContent = '标注中…'; st.className = 'set-state';
     try {
       await api.retagFranchises();
-      st.textContent = '已开始，完成后目录页即可按作品筛选'; st.className = 'set-state ok';
+      st.textContent = '已开始 ✓'; st.className = 'set-state ok';
     } catch (e) {
       st.textContent = '失败: ' + e.message; st.className = 'set-state err';
     }
@@ -1034,7 +1032,7 @@ function colHeadHTML(col, counts) {
         ${statRowHTML(
           `<h1>${escapeHtml(col.code)}</h1><div class="hs-l">${escapeHtml(col.name)}${col.tagline ? ' · ' + escapeHtml(col.tagline) : ''}</div>`,
           [
-            state.user ? { n: `<span id="owned-count">${owned}</span>`, cls: 'own', label: '已收集' } : null,
+            state.user ? { n: `<span id="owned-count">${owned}</span>`, cls: 'own', label: '已拥有' } : null,
             counts.ordered ? { n: counts.ordered, cls: 'way', label: '未到货' } : null,
             counts.wishlist ? { n: counts.wishlist, cls: 'want', label: '想要' } : null,
             { n: counts.all, cls: 'all', label: '收录' },
@@ -1046,7 +1044,7 @@ function colHeadHTML(col, counts) {
            </div>`)}
         ${state.user ? progressHTML(
           [{ n: owned, cls: 'own', pct: counts.all ? 100 * owned / counts.all : 0 }],
-          `${counts.all ? (100 * owned / counts.all).toFixed(1) : '0.0'}% 已收集`) : ''}
+          `${counts.all ? (100 * owned / counts.all).toFixed(1) : '0.0'}% 已拥有`) : ''}
       </div>`;
 }
 
@@ -1054,7 +1052,7 @@ function colHeadHTML(col, counts) {
 // totals the tab already has, the items are blanks.
 function renderWaiting(col) {
   document.documentElement.style.setProperty('--primary', col.color);
-  document.title = `${col.code} · Bandai 收藏`;
+  document.title = `${col.code} · ${SITE_NAME}`;
   const st = state.stats[col.code] || {};
   const counts = { all: st.total || 0 };
   for (const k of ['wishlist', 'ordered', 'sealed', 'wip', 'done']) counts[k] = st[k] || 0;
@@ -1072,7 +1070,7 @@ function renderWaiting(col) {
 function renderCollectionPage() {
   const col = state.col;
   document.documentElement.style.setProperty('--primary', col.color);
-  document.title = `${col.code} · Bandai 收藏`;
+  document.title = `${col.code} · ${SITE_NAME}`;
   const counts = statusCounts();
 
   // category chip data (few categories → chips, not a dropdown)
@@ -1109,7 +1107,7 @@ function renderCollectionPage() {
       <div id="filter-backdrop"${state.filterOpen ? ' class="show"' : ''}></div>
       <button id="filter-fab" aria-label="搜索与筛选">🔍${activeFilterCount() ? `<span class="fab-badge">${activeFilterCount()}</span>` : ''}</button>
       <div class="grid${state.view === 'list' ? ' list' : ''}" id="grid"></div>
-      <div class="empty" id="empty" hidden>没有匹配的条目</div>
+      <div class="empty" id="empty" hidden>暂无匹配的商品</div>
     </div>`;
   wireToolbar();
   buildGrid();
@@ -1128,8 +1126,8 @@ function refreshBtnHTML(slug) {
   // incremental pass reads a handful of listing pages, the full one opens
   // every item's detail page.
   return `<span class="refresh-group">
-    <button class="refresh-btn" id="refresh-btn" data-slug="${escapeAttr(slug || '')}" data-mode="incremental" title="只读列表页，检查新品与价格变动（约 1 分钟）"><span class="rb-icon">↻</span><span class="rb-label">检查更新</span></button>
-    <button class="refresh-btn rb-full" id="refresh-full" data-slug="${escapeAttr(slug || '')}" data-mode="full" title="逐个打开商品详情页，补齐多图与详情（数分钟）">全量</button>
+    <button class="refresh-btn" id="refresh-btn" data-slug="${escapeAttr(slug || '')}" data-mode="incremental"><span class="rb-icon">↻</span><span class="rb-label">检查更新</span></button>
+    <button class="refresh-btn rb-full" id="refresh-full" data-slug="${escapeAttr(slug || '')}" data-mode="full">全量</button>
   </span>`;
 }
 
@@ -1145,8 +1143,7 @@ function paintProgress(st) {
   if (st.current) parts.push(st.current);
   if (st.phase === 'listing') parts.push('读取列表页');
   if (st.phase === 'gallery') parts.push(`详情页 ${st.itemsDone}/${st.itemsAll}`);
-  if (st.photos) parts.push(`已下载 ${st.photos} 张图`);
-  if ((st.newItems || []).length) parts.push(`发现 ${st.newItems.length} 个新品`);
+  parts.push(`新商品 ${(st.newItems || []).length}`, `图片 ${st.photos || 0}`);
   $('s-progress-text').textContent = parts.join(' · ');
 
   // Two nested bars would be confusing; show whichever phase is finer-grained.
@@ -1158,7 +1155,7 @@ function paintProgress(st) {
   const fails = (st.failures || []).length;
   const fe = $('s-progress-fail');
   fe.hidden = !fails;
-  if (fails) fe.textContent = `${fails} 项失败（详见容器日志）`;
+  if (fails) fe.textContent = `失败 ${fails}`;
   box.hidden = false;
 }
 
@@ -1173,10 +1170,9 @@ function paintRefreshBtn(st) {
   btn.disabled = !!st.running;
   if (st.running) {
     const scope = st.current ? ` · ${st.current}` : '';
-    const prog = st.total ? ` ${st.completed}/${st.total}` : '';
+    const prog = st.total ? ` ${st.completed + 1}/${st.total}` : '';
     const kind = st.mode === 'full' ? '全量' : '';
-    const pics = st.photos ? ` · ${st.photos} 图` : '';
-    label.textContent = `${kind}更新中${prog}${scope}${pics}`;
+    label.textContent = `${kind}更新中${prog}${scope} · 图片 ${st.photos || 0}`;
   } else {
     label.textContent = '检查更新';
   }
@@ -1198,7 +1194,7 @@ function refreshDone(st) {
     label.textContent = '更新失败';
   } else {
     btn.classList.add('ok');
-    label.textContent = n ? `发现 ${n} 个新品` : (pics ? `补齐 ${pics} 张图` : '已是最新');
+    label.textContent = `已更新 · 新商品 ${n} · 图片 ${pics}`;
   }
   // Let the result read for a moment, then settle back. A run that found
   // something re-renders, so the new items actually appear.
@@ -1225,7 +1221,7 @@ function wireRefresh() {
   if (!btn) return;
   const start = async (el) => {
     if (el.dataset.mode === 'full' &&
-        !confirm('全量更新会逐个打开每件商品的详情页补齐多图，需要数分钟。继续？')) return;
+        !confirm('确认开始全量更新？')) return;
     paintRefreshBtn({ running: true, mode: el.dataset.mode });
     try {
       paintRefreshBtn(await api.scrape(el.dataset.slug, el.dataset.mode));
@@ -1444,7 +1440,7 @@ function refreshCard(m) {
   else fresh.querySelectorAll('img[data-src]').forEach(i => { i.src = i.dataset.src; });
 }
 
-// Update the status-chip counts + "已收集 N" without rebuilding the toolbar.
+// Update the status-chip counts + "已拥有 N" without rebuilding the toolbar.
 function refreshStatusUI() {
   const counts = statusCounts();
   document.querySelectorAll('#status-chips .pill').forEach(el => {
@@ -1624,7 +1620,7 @@ function renderMyPhotos(id) {
   const box = $('v-myphotos');
   if (!state.user) { box.innerHTML = ''; return; }
   box.innerHTML = `
-    <div class="view-section-label">我的照片 ${myPhotos.length ? `<span class="mp-count">${myPhotos.length}</span>` : ''}</div>
+    <div class="view-section-label">我的照片 <span class="mp-count">${myPhotos.length}</span></div>
     <div class="mp-list">
       ${myPhotos.map(p => `
         <div class="mp-item" data-pid="${p.id}">
@@ -1750,11 +1746,6 @@ function showSave(text, color) {
 }
 
 // ---------- modal ----------
-// Longer labels for the edit form's status dropdown, per collection type.
-const STATUS_OPT_LABELS = {
-  kit:      { none: '未拥有', wishlist: '想要 (Wishlist)', ordered: '已购 · 未到货', sealed: '已购 · 未拆', wip: '已购 · 在做', done: '已购 · 已完成' },
-  finished: { none: '未拥有', wishlist: '想要 (Wishlist)', ordered: '已购 · 未到货', sealed: '已购 · 未拆', done: '已购 · 已开封' },
-};
 const colType = code => { const c = byCode(code); return c ? c.type : 'kit'; };
 
 // Build the official product page URL from the item's id + its collection's source.
@@ -1772,10 +1763,9 @@ function officialUrl(item) {
 }
 
 function fillStatusSelect(type, selected) {
-  const labels = STATUS_OPT_LABELS[type] || STATUS_OPT_LABELS.kit;
   const keys = statusSet(type).filter(s => s.key !== 'all').map(s => s.key);
   if (!keys.includes(selected)) selected = 'none';
-  $('f-status').innerHTML = keys.map(k => `<option value="${k}" ${k === selected ? 'selected' : ''}>${labels[k]}</option>`).join('');
+  $('f-status').innerHTML = keys.map(k => `<option value="${k}" ${k === selected ? 'selected' : ''}>${statusLabel(k, type)}</option>`).join('');
 }
 function openEdit(id) {
   const m = state.items.find(x => x.id === id);
@@ -1803,7 +1793,7 @@ function fillForm(m) {
 }
 function closeModal() { $('modal-bg').hidden = true; state.editingId = null; }
 async function saveModal() {
-  showSave('保存中...', '#7a7074');
+  showSave('保存中…', '#7a7074');
   try {
     await api.saveItem(state.editingId, {
       status: $('f-status').value,
@@ -1846,7 +1836,7 @@ $('f-photo-drop').addEventListener('drop', e => {
 $('f-photo-file').onchange = e => { if (e.target.files[0]) uploadPhoto(e.target.files[0]); e.target.value = ''; };
 async function uploadPhoto(file) {
   const drop = $('f-photo-drop');
-  drop.textContent = '上传中...';
+  drop.textContent = '上传中…';
   try {
     const r = await api.upload(file);
     $('f-photo').value = r.url; updatePhotoPreview();

@@ -37,8 +37,7 @@ func (s *Server) runBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	di, df := s.envDefaults()
-	if cfg, err := s.Store.GetSettings(ctx, di, df); err == nil {
+	if cfg, err := s.Store.GetSettings(ctx); err == nil {
 		_, _ = store.PruneBackups(s.backupDir(), cfg.BackupKeep)
 	}
 	_ = s.Store.SetMetaTime(ctx, "last_backup_at", time.Now())

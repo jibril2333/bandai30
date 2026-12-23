@@ -22,7 +22,7 @@ import (
 	"github.com/rei/bandai30/internal/store"
 )
 
-type site struct {
+type testSite struct {
 	t  *testing.T
 	h  http.Handler
 	st *store.Store
@@ -32,7 +32,7 @@ type site struct {
 
 // newSite is a server with one item, an administrator "rei" and an ordinary
 // account "aki", both with the password "password".
-func newSite(t *testing.T, noAuth *store.User) *site {
+func newSite(t *testing.T, noAuth *store.User) *testSite {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "bandai30.db"))
@@ -65,10 +65,10 @@ func newSite(t *testing.T, noAuth *store.User) *site {
 	}
 	s := &Server{Store: st, Scraper: scrape.New(st, photos), PhotosDir: photos, NoAuth: noAuth,
 		BaseCtx: ctx, WebFS: fstest.MapFS{"index.html": {Data: []byte("<html>")}}}
-	return &site{t: t, h: s.Handler(), st: st, photos: photos}
+	return &testSite{t: t, h: s.Handler(), st: st, photos: photos}
 }
 
-func (s *site) do(cookie, method, path, body string) *httptest.ResponseRecorder {
+func (s *testSite) do(cookie, method, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	if cookie != "" {
 		r.Header.Set("Cookie", cookie)
@@ -78,7 +78,7 @@ func (s *site) do(cookie, method, path, body string) *httptest.ResponseRecorder 
 	return w
 }
 
-func (s *site) login(name string) string {
+func (s *testSite) login(name string) string {
 	s.t.Helper()
 	w := s.do("", "POST", "/api/auth/login", `{"username":"`+name+`","password":"password"}`)
 	if w.Code != 200 || len(w.Result().Cookies()) != 1 {
@@ -88,7 +88,7 @@ func (s *site) login(name string) string {
 	return c.Name + "=" + c.Value
 }
 
-func (s *site) upload(cookie string) string {
+func (s *testSite) upload(cookie string) string {
 	s.t.Helper()
 	var b bytes.Buffer
 	m := multipart.NewWriter(&b)

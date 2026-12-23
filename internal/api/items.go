@@ -154,7 +154,7 @@ func (s *Server) updateItem(w http.ResponseWriter, r *http.Request) {
 			cover = ""
 		}
 		if !s.coverAllowed(r, cover) {
-			writeErr(w, http.StatusBadRequest, "photoUrl must be your own upload or an http(s) address")
+			writeErr(w, http.StatusBadRequest, "照片须为已上传的图片或 http、https 网址")
 			return
 		}
 		in.PhotoURL = &cover

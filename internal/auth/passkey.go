@@ -16,6 +16,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/rei/bandai30/internal/site"
 	"github.com/rei/bandai30/internal/store"
 )
 
@@ -65,7 +66,7 @@ func relyingParty(r *http.Request) (*webauthn.WebAuthn, error) {
 	timeout := webauthn.TimeoutConfig{Enforce: true, Timeout: ceremonyTTL, TimeoutUVD: ceremonyTTL}
 	return webauthn.New(&webauthn.Config{
 		RPID:          host,
-		RPDisplayName: "Bandai 收藏",
+		RPDisplayName: site.Name,
 		RPOrigins:     []string{scheme + "://" + r.Host},
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
 			// Sign-in asks for no username, so the credential has to be one

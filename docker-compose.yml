@@ -32,15 +32,6 @@ services:
       # random one is printed once in `docker logs bandai30`.
       BANDAI30_ADMIN_USER: "${BANDAI30_ADMIN_USER:-admin}"
       BANDAI30_ADMIN_PASS: "${BANDAI30_ADMIN_PASS:-}"
-      # Weekly refresh + ntfy push. Measured from the last run recorded in the
-      # DB, not from container start, so redeploys don't keep resetting the
-      # countdown. The ntfy topic is injected by the workflow from a repo
-      # secret so it never lands in git.
-      # Two cadences: the cheap listing pass weekly, the detail-page pass
-      # monthly. Both are only DEFAULTS — the settings page stores the real
-      # values in the database, which survives this container being recreated.
-      BANDAI30_SCRAPE_INTERVAL: "168h"
-      BANDAI30_FULL_INTERVAL: "720h"
       TZ: Asia/Tokyo
     volumes:
       # The real SQLite DB + ~600 scraped photos, persisted across rebuilds.
@@ -64,8 +55,5 @@ services:
       # Startup is ~1s, but the first scrape tick can briefly hold the DB.
       start_period: 20s
     labels:
-      homepage.group: "本地服务"
-      homepage.name: "Bandai 收藏"
-      homepage.icon: "mdi-robot-industrial"
+      # Group, name and icon come with the image (see Dockerfile).
       homepage.href: "http://localhost:3010"
-      homepage.showStats: "true"

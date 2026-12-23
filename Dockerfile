@@ -42,4 +42,9 @@ RUN mkdir -p /data
 # Deliberately no USER: compose pins the container to the host owner's uid:gid
 # so the bind-mounted SQLite file is writable. See docker-compose.yml.
 EXPOSE 3010
+# How the site presents itself on a Homepage dashboard. The address is the one
+# thing the image cannot know: set homepage.href on the container.
+LABEL homepage.group="本地服务" \
+      homepage.name="Bandai 收藏" \
+      homepage.icon="https://cdn.jsdelivr.net/gh/jibril2333/bandai30@main/web/icon.svg"
 ENTRYPOINT ["bandai30"]

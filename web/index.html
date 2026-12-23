@@ -6,10 +6,11 @@
 <title>Bandai 收藏</title>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#e8467a">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Bandai 收藏">
+<meta name="apple-mobile-web-app-title" content="Bandai">
 <link rel="stylesheet" href="/styles.css">
 <script>(function(){var t=localStorage.getItem('theme');var d=t?t==='dark':matchMedia('(prefers-color-scheme:dark)').matches;document.documentElement.setAttribute('data-theme',d?'dark':'light');})();</script>
 </head>
@@ -36,8 +37,11 @@
 <div class="modal-bg" id="view-bg" hidden>
   <div class="modal view-modal" id="view-card">
     <button class="view-close" id="view-close" aria-label="关闭">×</button>
-    <div class="view-photo" id="v-photo"></div>
-    <div class="view-thumbs" id="v-thumbs" hidden></div>
+    <div class="view-media">
+      <div class="view-photo" id="v-photo"></div>
+      <div class="view-thumbs" id="v-thumbs" hidden></div>
+    </div>
+    <div class="view-info">
     <div class="view-badges" id="v-badges"></div>
     <h2 class="view-name" id="v-name"></h2>
     <div class="view-namezh" id="v-namezh" hidden></div>
@@ -56,6 +60,7 @@
       <div class="spacer"></div>
       <button id="view-edit" class="primary">编辑</button>
     </div>
+    </div>
   </div>
 </div>
 
@@ -63,8 +68,7 @@
   <div class="modal" id="modal-card">
     <h2 id="modal-title">编辑</h2>
     <a id="f-official" class="official-link" target="_blank" rel="noopener noreferrer" hidden>🔗 在官网查看 ↗</a>
-    <div class="lock-note">🔒 官方数据已锁定，仅可编辑：状态 / 中文名 / 备注 / 照片</div>
-    <div class="field"><label>名称 (日/英)</label><input id="f-name" type="text" readonly></div>
+    <div class="field"><label>名称</label><input id="f-name" type="text" readonly></div>
     <div class="field"><label>中文名</label><input id="f-nameZh" type="text"></div>
     <div class="field-row">
       <div class="field"><label>系列</label>
@@ -73,14 +77,7 @@
       <div class="field"><label>分类</label><input id="f-category" type="text" readonly></div>
     </div>
     <div class="field"><label>状态</label>
-      <select id="f-status">
-        <option value="none">未拥有</option>
-        <option value="wishlist">想要 (Wishlist)</option>
-        <option value="ordered">已购 · 未到货</option>
-        <option value="sealed">已购 · 未拆</option>
-        <option value="wip">已购 · 在做</option>
-        <option value="done">已购 · 已完成</option>
-      </select>
+      <select id="f-status"></select>
     </div>
     <div class="field-row">
       <div class="field"><label>发售日</label><input id="f-release" type="text" readonly></div>
@@ -89,14 +86,14 @@
     <div class="field">
       <label>照片</label>
       <div class="photo-row">
-        <input id="f-photo" type="text" placeholder="/photos/... 或 https://...">
+        <input id="f-photo" type="text" placeholder="https://">
         <button type="button" id="f-photo-clear" class="ghost-sm">清除</button>
       </div>
       <div id="f-photo-drop" class="photo-drop">拖拽图片到此 / 点击上传</div>
       <input type="file" id="f-photo-file" accept="image/*" hidden>
       <img class="photo-preview" id="f-photo-preview" alt="">
     </div>
-    <div class="field"><label>备注</label><textarea id="f-notes" placeholder="感想 / 改造记录 / 渠道..."></textarea></div>
+    <div class="field"><label>备注</label><textarea id="f-notes"></textarea></div>
     <div class="modal-actions">
       <button id="modal-delete" class="danger">删除</button>
       <div class="spacer"></div>

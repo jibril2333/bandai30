@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/rei/bandai30/internal/notify"
+	"github.com/rei/bandai30/internal/site"
 	"github.com/rei/bandai30/internal/store"
 )
 
@@ -27,14 +27,9 @@ type settingsView struct {
 	NextBackup   int64 `json:"nextBackup"`  // 0 = disabled
 }
 
-func (s *Server) envDefaults() (interval, full string) {
-	return os.Getenv("BANDAI30_SCRAPE_INTERVAL"), os.Getenv("BANDAI30_FULL_INTERVAL")
-}
-
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := ctxOf(r)
-	di, dm := s.envDefaults()
-	cfg, err := s.Store.GetSettings(ctx, di, dm)
+	cfg, err := s.Store.GetSettings(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -90,7 +85,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NtfyTopic:      strings.TrimSpace(raw.NtfyTopic),
 	}
 	// Carry the stored token forward unless this request names one.
-	cur, err := s.Store.GetSettings(ctxOf(r), "", "")
+	cur, err := s.Store.GetSettings(ctxOf(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -103,26 +98,26 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if in.NtfyServer != "" {
 		u, err := url.Parse(in.NtfyServer)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			writeErr(w, http.StatusBadRequest, "ntfyServer must be an http(s) URL, e.g. https://ntfy.sh")
+			writeErr(w, http.StatusBadRequest, "服务器须为 http 或 https 网址")
 			return
 		}
 	}
 	// Validate here rather than letting a typo silently disable the scheduler.
 	for name, v := range map[string]string{
-		"autoInterval":   in.AutoInterval,
-		"fullInterval":   in.FullInterval,
-		"backupInterval": in.BackupInterval,
+		"增量更新": in.AutoInterval,
+		"全量更新": in.FullInterval,
+		"自动备份": in.BackupInterval,
 	} {
 		if v == "" {
 			continue // explicit "off"
 		}
 		if d, err := time.ParseDuration(v); err != nil || d < time.Minute {
-			writeErr(w, http.StatusBadRequest, name+" must be a duration ≥ 1m, e.g. 168h")
+			writeErr(w, http.StatusBadRequest, name+"的周期无效")
 			return
 		}
 	}
 	if in.BackupKeep < 1 || in.BackupKeep > 365 {
-		writeErr(w, http.StatusBadRequest, "backupKeep must be between 1 and 365")
+		writeErr(w, http.StatusBadRequest, "保留份数须在 1 到 365 之间")
 		return
 	}
 	if err := s.Store.SaveSettings(ctxOf(r), in); err != nil {
@@ -138,17 +133,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 // and the failure would sit in a container log nobody reads. Send() checks the
 // response status, so a rejected token surfaces here as an error.
 func (s *Server) testNtfy(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.Store.GetSettings(ctxOf(r), "", "")
+	cfg, err := s.Store.GetSettings(ctxOf(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if cfg.NtfyTopic == "" {
-		writeErr(w, http.StatusBadRequest, "先填主题再测试")
+		writeErr(w, http.StatusBadRequest, "请先填写主题")
 		return
 	}
 	n := notify.New(cfg.NtfyServer, cfg.NtfyTopic, cfg.NtfyToken)
-	if err := n.Send(ctxOf(r), "Bandai30: 测试推送", "设置页发出的测试通知。收到这条就说明配置是对的。", "white_check_mark,robot"); err != nil {
+	if err := n.Send(ctxOf(r), site.Name+" · 测试通知", "通知配置有效", "white_check_mark,robot"); err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}

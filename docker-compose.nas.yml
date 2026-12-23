@@ -46,11 +46,6 @@ services:
       # random one is printed once in `docker logs bandai30`.
       BANDAI30_ADMIN_USER: "${BANDAI30_ADMIN_USER:-admin}"
       BANDAI30_ADMIN_PASS: "${BANDAI30_ADMIN_PASS:-}"
-      # Defaults only, for a fresh database. The real cadences are stored in
-      # the DB by the settings page and survive this container being recreated
-      # — which watchtower does on every new build.
-      BANDAI30_SCRAPE_INTERVAL: "168h"
-      BANDAI30_FULL_INTERVAL: "720h"
       TZ: "${BANDAI30_TZ:-Asia/Tokyo}"
     healthcheck:
       # /api/health reads from SQLite before answering, so this reports
@@ -69,14 +64,12 @@ services:
       # --label-enable below), so nothing else on the box can be restarted by
       # a registry poll.
       com.centurylinklabs.watchtower.enable: "true"
-      homepage.group: "本地服务"
-      homepage.name: "Bandai 收藏"
-      homepage.icon: "mdi-robot-industrial"
+      # Homepage takes the group, name and icon from the image (see
+      # Dockerfile); only the address differs from one machine to the next.
       # The LAN address, not localhost: homepage runs on the NAS and the link
       # is followed by a browser on some other machine. Set BANDAI30_LAN_HOST
       # to your own NAS — the default is only a placeholder.
       homepage.href: "http://${BANDAI30_LAN_HOST:-nas.local}:${BANDAI30_PORT:-3010}"
-      homepage.showStats: "true"
 
   # Takes a new build without anything reaching into the NAS from outside.
   #

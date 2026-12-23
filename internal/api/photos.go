@@ -24,7 +24,7 @@ var allowedExt = map[string]bool{
 func (s *Server) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadSize+1024)
 	if err := r.ParseMultipartForm(maxUploadSize); err != nil {
-		writeErr(w, http.StatusBadRequest, "upload too large or malformed: "+err.Error())
+		writeErr(w, http.StatusBadRequest, "图片过大或无法读取: "+err.Error())
 		return
 	}
 	file, header, err := r.FormFile("file")
@@ -36,11 +36,11 @@ func (s *Server) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 
 	ext := strings.ToLower(filepath.Ext(header.Filename))
 	if !allowedExt[ext] {
-		writeErr(w, http.StatusBadRequest, "unsupported extension: "+ext)
+		writeErr(w, http.StatusBadRequest, "不支持的图片格式: "+ext)
 		return
 	}
 	if header.Size > maxUploadSize {
-		writeErr(w, http.StatusRequestEntityTooLarge, "file exceeds 15MB")
+		writeErr(w, http.StatusRequestEntityTooLarge, "图片不得超过 15 MB")
 		return
 	}
 
