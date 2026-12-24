@@ -1349,10 +1349,7 @@ function wireToolbar() {
 // leave it. loading="lazy" only defers the first load: once an image has been
 // seen it stays decoded for as long as it is in the DOM, and a decoded frame
 // costs width*height*4 bytes. Scrolling the 2,066-card collection to the
-// bottom therefore accumulated about 1.4 GB, which a phone's renderer does not
-// have — the page kept scrolling, because that runs on the compositor, and
-// stopped answering taps. Smaller collections never reached the ceiling, which
-// is why only this one failed.
+// bottom would accumulate about 1.4 GB, which a phone's renderer does not have.
 //
 // 900px of margin on each side: far enough that an image is ready before it is
 // visible, close enough that the live set stays in the dozens.

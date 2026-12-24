@@ -48,6 +48,8 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+/* iOS enlarges text in wide blocks when the phone is on its side. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body {
   background: var(--bg); color: var(--text);
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK", "Microsoft YaHei", sans-serif;
@@ -469,6 +471,7 @@ a.hs:hover { opacity: .72; }
 .chipset .setlbl { font-size: 12px; color: var(--text-dim); margin-right: 3px; }
 .setdiv { width: 1px; align-self: stretch; background: var(--border-strong); margin: 2px 2px; }
 .setdiv:last-child { display: none; }
+@media (max-width: 1000px) { .setdiv { display: none; } }   /* the sets wrap here, which leaves the lines between nothing */
 /* FAB + backdrop only exist on mobile */
 #filter-fab, #filter-backdrop { display: none; }
 .pill {
@@ -505,10 +508,14 @@ a.hs:hover { opacity: .72; }
   cursor: pointer; overflow: hidden;
   display: flex; flex-direction: column;
   transition: box-shadow .15s, transform .15s var(--ease);
-  /* skip rendering/decoding off-screen cards — switching series no longer
-     decodes all ~170 full-size images at once, only the on-screen ones */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 350px;
+}
+/* Skip layout and paint of off-screen cards, except in WebKit (the only engine
+   that knows -apple-system-body). After a page loads, Safari runs a script of
+   its own that measures elements; for each one inside a skipped card WebKit
+   lays the whole grid out again, which blocked the 2,100-card page for 40s. */
+@supports not (font: -apple-system-body) {
+  .card { content-visibility: auto; contain-intrinsic-size: auto 350px; }
+  @media (max-width: 600px) { .card { contain-intrinsic-size: auto 275px; } }
 }
 /* A touch screen keeps :hover on whatever was tapped last. */
 @media (hover: hover) {
@@ -725,7 +732,6 @@ a.hs:hover { opacity: .72; }
 
   /* grid: two columns on phones */
   .grid { grid-template-columns: repeat(2, 1fr); gap: 12px 10px; }
-  .card { contain-intrinsic-size: auto 275px; }
   .card .name { font-size: 12.5px; }
   .card-body { padding: 9px 8px 7px; }
   .card .band { height: 27px; padding: 0 8px; }
@@ -744,10 +750,12 @@ a.hs:hover { opacity: .72; }
     background: var(--card); border-top: 4px solid var(--primary); border-bottom: none;
     box-shadow: 0 -10px 36px rgba(10,16,24,.3);
     gap: 10px;
-    max-height: 65vh; overflow-y: auto;
-    transform: translateY(110%); transition: transform .25s ease;
+    max-height: 80dvh; overflow-y: auto;
+    /* hidden, not only moved away: Safari colours the strip under the page
+       after whatever is fixed to the bottom edge */
+    visibility: hidden; transform: translateY(110%); transition: transform .25s ease, visibility 0s .25s;
   }
-  .filterbar.open { transform: translateY(0); }
+  .filterbar.open { visibility: visible; transform: translateY(0); transition: transform .25s ease; }
   .search-wrap { flex: 1 1 100%; max-width: none; }
   /* 16px stops iOS Safari from auto-zooming the page when the input gains focus */
   .filterbar .search { height: 40px; font-size: 16px; }
@@ -755,7 +763,9 @@ a.hs:hover { opacity: .72; }
   .filterbar .pill { padding: 6px 12px; font-size: 13px; }
   .filterbar .pill:not(.active) { background: var(--track); }
   .chipset { gap: 6px; }
-  .setdiv { display: none; }   /* the sets wrap here, which leaves the lines between nothing */
+
+  /* on its side there is no height for a row under the sets: the button gets a column */
+  @media (max-height: 480px) and (orientation: landscape) { .filterbar { padding: 14px 84px 14px 16px; } }
 
   #filter-backdrop.show {
     display: block; position: fixed; inset: 0; z-index: 55;
@@ -881,4 +891,4 @@ a.hs:hover { opacity: .72; }
   .inv { flex-wrap: nowrap; }
 }
 /* 16px stops iOS from zooming the page when a field is focused. */
-@media (max-width: 600px) { .set-text { font-size: 16px; } }
+@media (max-width: 600px) { .set-text, .set-row input[type=number], .field input, .field select, .field textarea { font-size: 16px; } }
