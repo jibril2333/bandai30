@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Bandai">
 <link rel="stylesheet" href="/styles.css">
-<script>(function(){var t=localStorage.getItem('theme');var d=t?t==='dark':matchMedia('(prefers-color-scheme:dark)').matches;document.documentElement.setAttribute('data-theme',d?'dark':'light');})();</script>
+<script>(function(){var t=localStorage.getItem('visitor')?'':localStorage.getItem('theme');var d=t?t==='dark':matchMedia('(prefers-color-scheme:dark)').matches;document.documentElement.setAttribute('data-theme',d?'dark':'light');})();</script>
 </head>
 <body>
 
@@ -20,14 +20,18 @@
   <a href="#/" class="brand">Bandai 收藏</a>
   <nav id="seriesnav"></nav>
   <div class="spacer"></div>
-  <a id="set-link" class="icon-link" href="#/settings" aria-label="设置" title="设置" hidden>⚙</a>
-  <button id="theme-btn" class="ghost icon-btn" aria-label="切换深浅色">🌙</button>
   <button id="login-btn" class="primary" hidden>登录</button>
   <details id="me-menu" class="me-menu" hidden>
-    <summary id="me-avatar" class="avatar" aria-label="账号"></summary>
+    <summary id="me-avatar" class="avatar" aria-label="菜单"></summary>
     <div class="me-pop">
       <div id="me-name" class="me-name"></div>
-      <button id="logout-btn" class="ghost">登出</button>
+      <div id="theme-pick" class="seg" role="group" aria-label="外观">
+        <button type="button" data-pick="">自动</button>
+        <button type="button" data-pick="light">浅色</button>
+        <button type="button" data-pick="dark">深色</button>
+      </div>
+      <a id="set-link" class="me-item" href="#/settings">设置</a>
+      <button id="logout-btn" class="me-item">登出</button>
     </div>
   </details>
 </header>

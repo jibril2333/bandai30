@@ -109,13 +109,6 @@ header#topbar {
 .family-title span { color: var(--text-dim); font-size: 18px; }
 
 .spacer { flex: 1; }
-.icon-link {
-  width: 34px; height: 34px; flex: none; border-radius: var(--r);
-  display: flex; align-items: center; justify-content: center;
-  color: var(--text-dim); font-size: 17px; text-decoration: none;
-}
-.icon-link[hidden] { display: none; }
-.icon-link:hover, .icon-link.active { background: var(--card); color: var(--text); }
 
 /* Every count is also on the home page and in the collection's own header, so
    it is what gives way when the bar runs short. */
@@ -143,12 +136,22 @@ header#topbar {
   background: var(--primary); color: #fff; font-size: 13px; font-weight: 600;
 }
 .avatar::-webkit-details-marker { display: none; }
+.avatar.gear { background: none; color: var(--text-dim); font-size: 17px; font-weight: 400; }
+.avatar.gear:hover, .me-menu[open] .avatar.gear { background: var(--card); color: var(--text); }
 .me-pop {
-  position: absolute; right: 0; top: calc(100% + 8px); min-width: 140px; padding: 6px;
+  position: absolute; right: 0; top: calc(100% + 8px); min-width: 180px; padding: 6px;
   background: var(--card); border: 1px solid var(--border); border-radius: var(--r); box-shadow: var(--pop);
 }
 .me-name { padding: 6px 10px 8px; font-size: 13px; font-weight: 600; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.me-pop button { width: 100%; text-align: left; padding: 0 10px; }
+.me-pop .seg { display: flex; margin: 4px 4px 6px; }
+.me-pop .seg button { flex: 1; width: auto; font-size: 13px; }
+.me-item {
+  display: block; width: 100%; height: 34px; padding: 0 10px; border: none; border-radius: var(--r);
+  background: none; color: var(--text); font: inherit; line-height: 34px; text-align: left; text-decoration: none;
+}
+.me-item[hidden] { display: none; }
+.me-item:hover { background: var(--primary-dim); }
+.me-item.active { color: var(--primary); font-weight: 600; }
 #login-btn { height: 30px; white-space: nowrap; flex: none; }
 
 /* --- buttons --- */
@@ -163,8 +166,6 @@ button.primary { background: var(--primary); border-color: var(--primary); color
 button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
 button.danger { color: var(--bad); border-color: var(--bad); }
 button.danger:hover { background: var(--bad); color: var(--card); }
-button.ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
-button.ghost:hover { background: var(--card); color: var(--text); border-color: var(--border); }
 button.ghost-sm {
   height: 36px; padding: 0 10px; font-size: 12px;
   background: transparent; border-color: var(--border-strong); color: var(--text-dim);
@@ -418,13 +419,12 @@ a.hs:hover { opacity: .72; }
 .refresh-btn.rb-full { font-size: 12px; padding: 0 10px; }
 @keyframes rb-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .refresh-btn.running::before { animation: none; } }
-.icon-btn { width: 34px; padding: 0; font-size: 15px; flex: none; }
-.view-toggle { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r); overflow: hidden; }
-.view-toggle button {
+.view-toggle, .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r); overflow: hidden; }
+.view-toggle button, .seg button {
   height: 30px; width: 34px; padding: 0; border: none; border-radius: 0; background: var(--card);
   color: var(--text-dim); font-size: 14px; cursor: pointer;
 }
-.view-toggle button.active { background: var(--primary); color: #fff; }
+.view-toggle button.active, .seg button.active { background: var(--primary); color: #fff; }
 
 /* --- list view rows --- */
 .grid.list { display: block; background: var(--card); border-radius: var(--r); box-shadow: var(--stand); overflow: hidden; }

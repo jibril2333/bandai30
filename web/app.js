@@ -121,7 +121,7 @@ const api = {
     if (r.status === 401 && !path.startsWith('/api/auth/')) {
       state.user = '';
       forget();
-      closeModal(); closeView(); renderLogin();
+      closeModal(); closeView(); renderAccountMenu(); renderNav(); renderLogin();
       throw Object.assign(new Error('请先登录'), { signedOut: true });
     }
     if (!r.ok) {
@@ -317,7 +317,6 @@ function renderNav() {
   }).join('');
   $('seriesnav').innerHTML = !state.user ? seriesHTML :
     `<a href="#/mine" class="${mineActive}" style="--accent:#e8467a">★ 我的</a>` + seriesHTML;
-  $('set-link').hidden = !state.user;
   $('set-link').classList.toggle('active', cur.name === 'settings');
   // keep the active series visible in the horizontal-scroll nav (mobile)
   const act = $('seriesnav').querySelector('a.active');
@@ -328,14 +327,26 @@ function renderNav() {
 function renderAccountMenu() {
   $('topbar').hidden = false;
   $('login-btn').hidden = !!state.user || currentRoute().name === 'login';
-  $('me-menu').hidden = !state.user || state.noAuth;
+  $('me-menu').hidden = !state.user;
   $('me-menu').open = false;
+  // Without accounts the same menu hangs from a gear and has nobody to name.
+  $('me-avatar').classList.toggle('gear', state.noAuth);
+  $('me-avatar').textContent = state.noAuth ? '⚙' : [...state.user].slice(0, 1).join('').toUpperCase();
   $('me-name').textContent = state.user;
-  $('me-avatar').textContent = [...state.user].slice(0, 1).join('').toUpperCase();
+  $('me-name').hidden = $('logout-btn').hidden = state.noAuth;
+  if (state.user) localStorage.removeItem('visitor');
+  else localStorage.setItem('visitor', '1');
+  applyTheme();
 }
 $('login-btn').onclick = () => { state.returnTo = location.hash; go('#/login'); };
 $('logout-btn').onclick = async () => { await api.logout(); closeView(); closeModal(); go('#/'); };
+$('set-link').onclick = () => { $('me-menu').open = false; };
 document.addEventListener('click', e => { if (!$('me-menu').contains(e.target)) $('me-menu').open = false; });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !$('me-menu').open) return;
+  $('me-menu').open = false;
+  $('me-avatar').focus();
+});
 
 async function signedIn() {
   const back = state.returnTo;
@@ -465,18 +476,28 @@ async function passkeyAdd(label) {
 }
 
 // ---------- theme ----------
-function updateThemeBtn() {
-  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
-  const btn = $('theme-btn');
-  if (btn) btn.textContent = dark ? '☀' : '🌙';
-}
-$('theme-btn').onclick = () => {
-  const dark = document.documentElement.getAttribute('data-theme') !== 'dark';
+// 'light' or 'dark' once picked in the menu, nothing while it follows the
+// system. Visitors have no menu, so theirs always follows; a pick made on this
+// device stays stored for the next sign-in. The script in index.html applies
+// the same rule before the first paint.
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const pick = localStorage.getItem('visitor') ? '' : localStorage.getItem('theme') || '';
+  const dark = pick ? pick === 'dark' : systemDark.matches;
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  localStorage.setItem('theme', dark ? 'dark' : 'light');
-  updateThemeBtn();
+  for (const b of $('theme-pick').children) {
+    b.classList.toggle('active', b.dataset.pick === pick);
+    b.setAttribute('aria-pressed', b.dataset.pick === pick);
+  }
+}
+$('theme-pick').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.pick) localStorage.setItem('theme', b.dataset.pick);
+  else localStorage.removeItem('theme');
+  applyTheme();
 };
-updateThemeBtn();
+systemDark.addEventListener('change', applyTheme);
 
 // ---------- box printing ----------
 // The scale is printed on the box but is not a field of its own in the official
